@@ -713,6 +713,15 @@ namespace
         // Arma returns for a selection the model does not have.
         return zero_vector();
     }
+    // No models (and so no LODs or named selections) are loaded.
+    value selectionnames_object(runtime& runtime, value::cref right)
+    {
+        return value(std::make_shared<d_array>());
+    }
+    value selectionnames_object_any(runtime& runtime, value::cref left, value::cref right)
+    {
+        return value(std::make_shared<d_array>());
+    }
 
     // = = = = = Bounding boxes = = = = =
     // No 3D models are loaded: the same fixed approximation boundingBoxReal
@@ -1666,6 +1675,9 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("positionCameraToWorld", t_array(), "Converts a camera space position (x right, y up, z forward) to world space (AGL). The headless camera is fixed at the player's eyes looking where the player faces (at the origin facing north without a player).", positioncameratoworld_array));
     runtime.register_sqfop(unary("isTouchingGround", t_object(), "Returns true if the object rests on the ground. With the ground flat at height 0 and no physics, this is the object (not mounted in a vehicle) being within 5 cm of height 0.", istouchingground_object));
     runtime.register_sqfop(unary("getCenterOfMass", t_object(), "Returns the object's centre of mass in model space. No PhysX mass data is loaded in this headless engine, so this is the model origin [0,0,0].", getcenterofmass_object));
+    runtime.register_sqfop(unary("selectionNames", t_object(), "Returns the named selections of the object's model. No models are loaded in this headless engine, so this is always [].", selectionnames_object));
+    runtime.register_sqfop(binary(4, "selectionNames", t_object(), t_string(), "Returns the named selections of the given LOD (by name) of the object's model. No models are loaded, so this is always [].", selectionnames_object_any));
+    runtime.register_sqfop(binary(4, "selectionNames", t_object(), t_scalar(), "Returns the named selections of the given LOD (by resolution) of the object's model. No models are loaded, so this is always [].", selectionnames_object_any));
     runtime.register_sqfop(binary(4, "selectionPosition", t_object(), t_string(), "Returns the model space position of a named selection. No models are loaded in this headless engine, so every selection is missing and [0,0,0] is returned, as Arma does for a missing one.", selectionposition_object_any));
     runtime.register_sqfop(binary(4, "selectionPosition", t_object(), t_array(), "Returns the model space position of a named selection, [name, LOD, ...]. No models are loaded in this headless engine, so [0,0,0] is returned, as Arma does for a missing selection.", selectionposition_object_any));
     runtime.register_sqfop(unary("boundingBox", t_object(), "Returns [min, max, boundingSphereDiameter] of the object's box in model space. No 3D models are loaded in this headless engine; this is the same approximation as boundingBoxReal.", boundingbox_object));

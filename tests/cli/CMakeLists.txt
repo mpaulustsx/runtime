@@ -77,6 +77,13 @@ add_cli_test(suppress_warning.error_code_ignored EXIT 1
     STDOUT "Ignoring '--suppress-warning 60009'" "exceeds the available range"
     ARGS ${RUN} --fail-on-error --suppress-warning 60009 -i ${CLI_SCRIPTS}/runtime_error.sqf)
 
+# break outside of any loop: a warning, then the script carries on
+add_cli_test(break.outside_loop EXIT 0
+    STDOUT "\\[WRN\\] .*break_outside_loop\\.sqf.*\\[break\\] Not inside of a loop, ignored\\."
+           "\\[DIAG_LOG\\] after break$"
+           "\\[DIAG_LOG\\] after break in a function$"
+    ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/break_outside_loop.sqf)
+
 # --compile-check / --compile-check-exclude
 set(COMPILE_CHECK --compile-check ${CLI_FIXTURE} -D CC_REQUIRED "-v" "${CLI_FIXTURE}|/cc_fixture"
     --compile-check-exclude "known_bad/**" --compile-check-exclude "**/skip_*.sqf")

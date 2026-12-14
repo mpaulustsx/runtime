@@ -1,4 +1,9 @@
 language: cpp
+
+# Build pushes to master only (same policy as GitHub Actions CI).
+branches:
+  only:
+    - master
 dist: noble
 
 jobs:

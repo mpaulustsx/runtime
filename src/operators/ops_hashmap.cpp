@@ -26,6 +26,15 @@ using namespace sqf::types;
 
 namespace
 {
+    value copy_hashmap_key(value::cref key)
+    {
+        if (key.is<t_array>())
+        {
+            return key.data<d_array>()->copy_deep();
+        }
+        return key;
+    }
+
     // -------------------------------------------------------------------
     //  Small helpers shared by the plain hashmap ops and the object ops
     // -------------------------------------------------------------------
@@ -373,7 +382,7 @@ namespace
                     auto& key = subArr->at(0);
                     auto& value = subArr->at(1);
                     if (!is_valid_hashmap_key(key)) { log_invalid_hashmap_key(runtime, "createHashMapFromArray"s, key); continue; }
-                    hashmap[key] = value;
+                    hashmap[copy_hashmap_key(key)] = value;
                 }
                 else
                 {
@@ -412,7 +421,7 @@ namespace
         {
             auto& key = keys->at(i);
             if (!is_valid_hashmap_key(key)) { log_invalid_hashmap_key(runtime, "createHashMapFromArray"s, key); continue; }
-            hashmap[key] = i < values->size() ? values->at(i) : sqf::runtime::value{};
+            hashmap[copy_hashmap_key(key)] = i < values->size() ? values->at(i) : sqf::runtime::value{};
         }
         return std::make_shared<d_hashmap>(hashmap);
     }
@@ -599,16 +608,34 @@ namespace
     // Reads [key, fallback, setDefault] the way both getOrDefault commands
     // take it - only key is required, the rest defaults the same way the
     // reference documents its own optional parameters.
-    void read_default_args(
+    //
+    // The shape itself is checked like the engine does: one to three
+    // elements, and a setDefault that is a Boolean. Being lenient here would
+    // let code pass under SQF-VM that errors in the game.
+    bool read_default_args(
+        runtime& runtime,
         value::cref right,
         sqf::runtime::value& key,
         sqf::runtime::value& fallback,
         bool& store)
     {
         auto arr = right.data<d_array>();
+        if (arr->size() < 1 || arr->size() > 3)
+        {
+            runtime.__logmsg(err::ExpectedArraySizeMissmatch(
+                runtime.context_active().current_frame().diag_info_from_position(), 1, 3, arr->size()));
+            return false;
+        }
+        if (arr->size() == 3 && !arr->at(2).is<t_boolean>())
+        {
+            runtime.__logmsg(err::ExpectedArrayTypeMissmatch(
+                runtime.context_active().current_frame().diag_info_from_position(), 2, t_boolean(), arr->at(2).type()));
+            return false;
+        }
         key = arr->size() >= 1 ? arr->at(0) : sqf::runtime::value{};
         fallback = arr->size() >= 2 ? arr->at(1) : sqf::runtime::value{};
-        store = arr->size() >= 3 && arr->at(2).is<t_boolean>() && arr->at(2).data<d_boolean, bool>();
+        store = arr->size() >= 3 && arr->at(2).data<d_boolean, bool>();
+        return true;
     }
 
     // hashMap getOrDefault [key, defaultValue, setDefault]
@@ -616,7 +643,7 @@ namespace
     {
         sqf::runtime::value key, fallback;
         bool store;
-        read_default_args(right, key, fallback, store);
+        if (!read_default_args(runtime, right, key, fallback, store)) { return {}; }
         if (!is_valid_hashmap_key(key)) { log_invalid_hashmap_key(runtime, "getOrDefault"s, key); return {}; }
 
         auto data = left.data<d_hashmap>();
@@ -660,7 +687,7 @@ namespace
     {
         sqf::runtime::value key, fallback;
         bool store;
-        read_default_args(right, key, fallback, store);
+        if (!read_default_args(runtime, right, key, fallback, store)) { return {}; }
         if (!is_valid_hashmap_key(key)) { log_invalid_hashmap_key(runtime, "getOrDefaultCall"s, key); return {}; }
 
         auto data = left.data<d_hashmap>();
@@ -685,6 +712,32 @@ namespace
         f["_this"] = key;
         runtime.context_active().push_frame(f);
         return {};
+    }
+
+    value toarray_hashmap(runtime& runtime, value::cref right)
+    {
+        std::vector<value> keys;
+        std::vector<value> values;
+        const auto map = right.data<d_hashmap>();
+        keys.reserve(map->map().size());
+        values.reserve(map->map().size());
+        for (const auto& pair : map->map())
+        {
+            keys.push_back(pair.first);
+            values.push_back(pair.second);
+        }
+        return std::vector<value>{ std::make_shared<d_array>(keys), std::make_shared<d_array>(values) };
+    }
+    value toarray_hashmap_boolean(runtime& runtime, value::cref left, value::cref right)
+    {
+        if (right.data<d_boolean, bool>())
+            return toarray_hashmap(runtime, left);
+        std::vector<value> pairs;
+        const auto map = left.data<d_hashmap>();
+        pairs.reserve(map->map().size());
+        for (const auto& pair : map->map())
+            pairs.emplace_back(std::make_shared<d_array>(std::vector<value>{ pair.first, pair.second }));
+        return pairs;
     }
 
     // + hashMapObject
@@ -755,4 +808,6 @@ void sqf::operators::ops_hashmap(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "merge", t_hashmap(), t_array(), "Merges [hashMap, overwriteExisting] into a hashmap.", merge_hashmap_array));
     runtime.register_sqfop(unary("createHashMapObject", t_array(), "Creates a hashmap object from [prototype, constructorArguments].", createhashmapobject_array));
     runtime.register_sqfop(binary(4, "call", t_hashmap(), t_array(), "Calls a method of a hashmap object with [methodName, arguments].", call_hashmap_array));
+    runtime.register_sqfop(unary("toArray", t_hashmap(), "Returns parallel arrays of hashmap keys and values.", toarray_hashmap));
+    runtime.register_sqfop(binary(4, "toArray", t_hashmap(), t_boolean(), "Converts a hashmap to parallel arrays or key-value pairs.", toarray_hashmap_boolean));
 }

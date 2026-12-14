@@ -3,7 +3,6 @@
 #include "../runtime/value.h"
 #include "../runtime/type.h"
 #include "../runtime/d_array.h"
-#include "../runtime/d_string.h"
 #include "d_object.h"
 
 using namespace sqf::runtime;
@@ -30,13 +29,7 @@ void sqf::operators::ops_dummy_nular(sqf::runtime::runtime& runtime)
 	runtime.register_sqfop(nular("teamswitchenabled", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "teamswitchenabled")); return {}; }));
 	runtime.register_sqfop(nular("visiblescoretable", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "visiblescoretable")); return {}; }));
 	runtime.register_sqfop(nular("is3denmultiplayer", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "is3denmultiplayer")); return {}; }));
-	// worldName returning nil (instead of a real string) makes any comparison
-	// against it collapse to nil rather than a bool (SQF's relational ops
-	// don't produce a bool when either side is nil), so code paths that
-	// branch on `if (... != worldName) then {...}` silently never take the
-	// branch under SQF-VM. Real Arma always returns a real world name, so
-	// stand in with a stable placeholder rather than leaving this nil.
-	runtime.register_sqfop(nular("worldname", "", [](sqf::runtime::runtime&) -> value { return value(std::string("vr")); }));
+	runtime.register_sqfop(nular("worldname", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "worldname")); return {}; }));
 	runtime.register_sqfop(nular("ismultiplayersolo", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "ismultiplayersolo")); return {}; }));
 	runtime.register_sqfop(nular("isremoteexecuted", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "isremoteexecuted")); return {}; }));
 	runtime.register_sqfop(nular("curatorcamera", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "curatorcamera")); return {}; }));
@@ -148,7 +141,6 @@ void sqf::operators::ops_dummy_nular(sqf::runtime::runtime& runtime)
 	runtime.register_sqfop(nular("cameraview", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "cameraview")); return {}; }));
 	runtime.register_sqfop(nular("moonintensity", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "moonintensity")); return {}; }));
 	runtime.register_sqfop(nular("dynamicsimulationenabled", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "dynamicsimulationenabled")); return {}; }));
-
 	runtime.register_sqfop(nular("reversedmousey", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "reversedmousey")); return {}; }));
 	runtime.register_sqfop(nular("librarydisclaimers", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "librarydisclaimers")); return {}; }));
 	runtime.register_sqfop(nular("getremotesensorsdisabled", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "getremotesensorsdisabled")); return {}; }));
@@ -230,7 +222,6 @@ void sqf::operators::ops_dummy_nular(sqf::runtime::runtime& runtime)
 	runtime.register_sqfop(nular("isactionmenuvisible", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "isactionmenuvisible")); return {}; }));
 	runtime.register_sqfop(nular("campaignconfigfile", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "campaignconfigfile")); return {}; }));
 	runtime.register_sqfop(nular("remoteexecutedowner", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "remoteexecutedowner")); return {}; }));
-	runtime.register_sqfop(nular("systemtime", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "systemtime")); return {}; }));
 	runtime.register_sqfop(nular("pixelgridnouiscale", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "pixelgridnouiscale")); return {}; }));
 	runtime.register_sqfop(nular("saveprofilenamespace", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "saveprofilenamespace")); return {}; }));
 	runtime.register_sqfop(nular("netobjnull", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "netobjnull")); return {}; }));
@@ -238,10 +229,8 @@ void sqf::operators::ops_dummy_nular(sqf::runtime::runtime& runtime)
 	runtime.register_sqfop(nular("intercept_looptestscript", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "intercept_looptestscript")); return {}; }));
 	runtime.register_sqfop(nular("isuicontext", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "isuicontext")); return {}; }));
 	runtime.register_sqfop(nular("getsteamfriendsservers", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "getsteamfriendsservers")); return {}; }));
-	runtime.register_sqfop(nular("systemtimeutc", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "systemtimeutc")); return {}; }));
 	runtime.register_sqfop(nular("break", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "break")); return {}; }));
 	runtime.register_sqfop(nular("localnamespace", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "localnamespace")); return {}; }));
-	runtime.register_sqfop(nular("diag_allmissioneventhandlers", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "diag_allmissioneventhandlers")); return {}; }));
 	runtime.register_sqfop(nular("groupiconsvisible", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "groupiconsvisible")); return {}; }));
 	runtime.register_sqfop(nular("is3denpreview", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "is3denpreview")); return {}; }));
 	runtime.register_sqfop(nular("getcursorobjectparams", "", [](sqf::runtime::runtime& runtime) -> value { runtime.__logmsg(logmessage::runtime::WarningMessage(runtime.context_active().current_frame().diag_info_from_position(), "NOT IMPLEMENTED", "getcursorobjectparams")); return {}; }));

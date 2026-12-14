@@ -1364,79 +1364,6 @@ namespace
         return 2.0f;
     }
 
-    value removeeventhandler_object_array(runtime& runtime, value::cref left, value::cref right)
-    {
-        auto obj = left.data<d_object>();
-        if (obj->is_null())
-        {
-            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
-        }
-        // Soft/no-throw validation throughout (Weak log variants, manual
-        // checks instead of d_array::check_type's strong ones) rather than
-        // the hard array-contract check addEventHandler below still uses -
-        // this fork's own CBA_fnc_addBISEventHandler callers (undefined
-        // under SQF-VM, so every id they'd have stored is nil) end up
-        // calling this with a malformed id already; removing nothing is
-        // the same safe no-op remove_event_handler already gives a
-        // not-found id, matching removeAction's precedent above.
-        auto arr = right.data<d_array>();
-        if (arr->size() < 2)
-        {
-            runtime.__logmsg(err::ExpectedMinimumArraySizeMissmatchWeak(runtime.context_active().current_frame().diag_info_from_position(), 2, arr->size()));
-            return {};
-        }
-        if (!arr->at(1).is<t_scalar>())
-        {
-            runtime.__logmsg(err::ExpectedArrayTypeMissmatchWeak(runtime.context_active().current_frame().diag_info_from_position(), 1, t_scalar(), arr->at(1).type()));
-            return {};
-        }
-        auto id = arr->at(1).data<d_scalar, float>();
-        obj->value()->remove_event_handler(static_cast<size_t>(id));
-        return {};
-    }
-
-    value addeventhandler_object_array(runtime& runtime, value::cref left, value::cref right)
-    {
-        auto obj = left.data<d_object>();
-        if (obj->is_null())
-        {
-            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
-        }
-        auto arr = right.data<d_array>();
-        if (arr->size() < 2 || !arr->at(0).is<t_string>() || !arr->at(1).is<t_code>())
-        {
-            runtime.__logmsg(err::ExpectedArraySizeMissmatchWeak(runtime.context_active().current_frame().diag_info_from_position(), 2, 2, arr->size()));
-            return {};
-        }
-        // Stored well enough to round-trip a real id (removeEventHandler/
-        // removeAllEventHandlers below both depend on that), same as
-        // addAction above - nothing in this headless engine simulates the
-        // real triggers (damage, kills, GetIn/GetOut, ...) that would ever
-        // actually fire one.
-        auto id = obj->value()->add_event_handler(right);
-        return static_cast<float>(id);
-    }
-
-    value removealleventhandlers_object_string(runtime& runtime, value::cref left, value::cref right)
-    {
-        auto obj = left.data<d_object>();
-        if (obj->is_null())
-        {
-            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
-        }
-        // Real removeAllEventHandlers only clears handlers of the named
-        // type; this fork doesn't track a type per handler (see
-        // add_event_handler), so it clears all of them - the only
-        // observable difference is that a later removeEventHandler call
-        // for an unrelated type now has nothing left to remove either,
-        // which is already a safe no-op.
-        obj->value()->remove_all_event_handlers();
-        return {};
-    }
-
     value isplayer_object(runtime& runtime, value::cref right)
     {
         auto obj = right.data<d_object>();
@@ -2059,9 +1986,6 @@ void sqf::operators::ops_object(sqf::runtime::runtime& runtime)
     // Second batch, graduated from ops_dummy_*.cpp - see the function definitions above.
     runtime.register_sqfop(unary("getPlayerUID", t_object(), "Returns the UID of the given object, if it is the player. There is only ever one player object in this headless engine.", getplayeruid_object));
     runtime.register_sqfop(unary("owner", t_object(), "Returns the network ID of the machine that owns the given object.", owner_object));
-    runtime.register_sqfop(binary(4, "removeEventHandler", t_object(), t_array(), "Removes an event handler added by addEventHandler.", removeeventhandler_object_array));
-    runtime.register_sqfop(binary(4, "addEventHandler", t_object(), t_array(), "Adds an event handler to the given object. No triggers are ever simulated in this headless engine, so a registered handler is stored well enough to round-trip a real id but never actually invoked.", addeventhandler_object_array));
-    runtime.register_sqfop(binary(4, "removeAllEventHandlers", t_object(), t_string(), "Removes all event handlers of the given type from the given object.", removealleventhandlers_object_string));
     runtime.register_sqfop(unary("isPlayer", t_object(), "Checks whether the given object is the (theoretical) player object.", isplayer_object));
     runtime.register_sqfop(binary(4, "setUnitTrait", t_object(), t_array(), "Sets a named unit trait to a given value. First element is expected to be the trait name as string, second element the value.", setunittrait_object_array));
     runtime.register_sqfop(binary(4, "getUnitTrait", t_object(), t_string(), "Returns the value of a named unit trait, or nil if it was never set.", getunittrait_object_string));

@@ -17,6 +17,7 @@
 #include "d_location.h"
 #include "d_config.h"
 #include "ops_hashmap.h"
+#include "ops_markers.h"
 
 #include <string>
 #include <string_view>
@@ -101,6 +102,38 @@ namespace
     value continuewith_any(runtime& runtime, value::cref right)
     {
         return continue_impl(runtime, right, true);
+    }
+
+    // `break` pops every frame stacked on top of the innermost loop body,
+    // then the loop body frame itself, so its exit behavior never runs again
+    // and execution resumes right after the loop statement. The value
+    // returned here lands on the value stack of the frame that started the
+    // loop and becomes the loop's result (see behavior::break_value).
+    value break_(runtime& runtime)
+    {
+        auto& context = runtime.context_active();
+        size_t frames_above = 0;
+        auto it = context.frames_rbegin();
+        for (; it != context.frames_rend(); ++it, ++frames_above)
+        {
+            auto behavior = it->exit_behavior();
+            if (behavior && behavior->loop() != frame::behavior::loop_kind::none)
+            {
+                break;
+            }
+        }
+        if (it == context.frames_rend())
+        {
+            runtime.__logmsg(err::WarningMessage(context.current_frame().diag_info_from_position(), "break", "Not inside of a loop, ignored."));
+            return {};
+        }
+        for (size_t i = 0; i < frames_above; ++i)
+        {
+            pop_frame_clean(runtime);
+        }
+        auto result = context.current_frame().exit_behavior()->break_value();
+        pop_frame_clean(runtime);
+        return result;
     }
 
     value breakto_string(runtime& runtime, value::cref right)
@@ -680,6 +713,116 @@ namespace
         // No models are loaded, so no named selection exists; [0,0,0] is what
         // Arma returns for a selection the model does not have.
         return zero_vector();
+    }
+    // No models (and so no LODs or named selections) are loaded.
+    value selectionnames_object(runtime& runtime, value::cref right)
+    {
+        return value(std::make_shared<d_array>());
+    }
+    value selectionnames_object_any(runtime& runtime, value::cref left, value::cref right)
+    {
+        return value(std::make_shared<d_array>());
+    }
+
+    // = = = = = setVehiclePosition = = = = =
+    // The createVehicle placement: the object goes to the given position or,
+    // when existing markers are listed, to it or one of the markers picked at
+    // random, plus a random offset inside the placement radius. This world is
+    // flat and empty, so there is no surface but the ground and no free spot
+    // to search for: "NONE" and "CAN_COLLIDE" both put the object on the
+    // ground (z = 0, any z given is ignored). "FLY" lifts an air vehicle
+    // (isKindOf "Air", so it needs config) that has crew to its config
+    // flyInHeight, 50 m without one. The heading is kept and pitch and bank
+    // are reset, which is what scripts rely on to unflip a vehicle.
+    std::optional<float> config_number(runtime& runtime, const object& obj, const std::string& key)
+    {
+        auto nav = obj.config().navigate(runtime.confighost());
+        if (nav.empty()) { return {}; }
+        auto entry = nav / key;
+        if (entry.empty()) { return {}; }
+        if (auto scalar = entry->value.data_try<d_scalar>()) { return scalar->value(); }
+        return {};
+    }
+    bool has_crew(runtime& runtime, const std::shared_ptr<object>& vehicle)
+    {
+        auto& storage = runtime.storage<object::object_storage>();
+        return std::any_of(storage.begin(), storage.end(), [&](const std::shared_ptr<object>& obj) {
+            auto parent = obj->parent_object();
+            return parent && !parent->is_null() && parent->value() == vehicle;
+        });
+    }
+    float random_unit() { return static_cast<float>(std::rand()) / (static_cast<float>(RAND_MAX) + 1.0f); }
+    value setvehicleposition_object_array(runtime& runtime, value::cref left, value::cref right)
+    {
+        auto obj = object_of(runtime, left);
+        if (!obj) { return false; }
+        auto arr = right.data<d_array>();
+        if (arr->size() < 3 || arr->size() > 4)
+        {
+            runtime.__logmsg(err::ExpectedArraySizeMissmatch(diag(runtime), 3, 4, arr->size()));
+            return false;
+        }
+        auto pos = position_or_object(runtime, arr->at(0));
+        if (!pos) { return false; }
+        if (!arr->at(1).is<t_array>())
+        {
+            runtime.__logmsg(err::ExpectedArrayTypeMissmatch(diag(runtime), 1, t_array(), arr->at(1).type()));
+            return false;
+        }
+        if (!arr->at(2).is<t_scalar>())
+        {
+            runtime.__logmsg(err::ExpectedArrayTypeMissmatch(diag(runtime), 2, t_scalar(), arr->at(2).type()));
+            return false;
+        }
+        std::string special = "NONE";
+        if (arr->size() > 3)
+        {
+            if (!arr->at(3).is<t_string>())
+            {
+                runtime.__logmsg(err::ExpectedArrayTypeMissmatch(diag(runtime), 3, t_string(), arr->at(3).type()));
+                return false;
+            }
+            special = arr->at(3).data<d_string, std::string>();
+            std::transform(special.begin(), special.end(), special.begin(), [](char c) { return static_cast<char>(std::toupper(static_cast<unsigned char>(c))); });
+            if (special.empty()) { special = "NONE"; }
+        }
+
+        std::vector<vec3> candidates{ *pos };
+        auto markers = arr->at(1).data<d_array>();
+        auto& marker_storage = runtime.storage<sqf::operators::markers_storage>();
+        for (size_t i = 0; i < markers->size(); ++i)
+        {
+            if (!markers->at(i).is<t_string>())
+            {
+                runtime.__logmsg(err::ExpectedSubArrayTypeMissmatch(diag(runtime), std::array<size_t, 2>{ 1, i }, t_string(), markers->at(i).type()));
+                return false;
+            }
+            auto name = markers->at(i).data<d_string, std::string>();
+            if (marker_storage.exists(name))
+            {
+                auto mpos = marker_storage.at(name).get_pos();
+                candidates.push_back({ mpos[0], mpos[1], mpos[2] });
+            }
+        }
+        auto target = candidates.size() == 1 ? candidates.front() : candidates[static_cast<size_t>(std::rand()) % candidates.size()];
+
+        auto radius = arr->at(2).data<d_scalar, float>();
+        if (radius > 0)
+        {
+            // Uniform over the disc.
+            auto angle = random_unit() * 2.0f * pi;
+            auto distance = radius * std::sqrt(random_unit());
+            target.x += distance * std::sin(angle);
+            target.y += distance * std::cos(angle);
+        }
+        target.z = 0;
+        if (special == "FLY" && object_kind_of(runtime, *obj, "Air") && !obj->config().navigate(runtime.confighost()).empty() && has_crew(runtime, obj))
+        {
+            target.z = config_number(runtime, *obj, "flyInHeight").value_or(50.0f);
+        }
+        obj->position(target);
+        sqf::operators::world::reset_orientation(runtime, *obj);
+        return true;
     }
 
     // = = = = = Bounding boxes = = = = =
@@ -1575,6 +1718,7 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     using namespace sqf::runtime::sqfop;
 
     // Control flow
+    runtime.register_sqfop(nular("break", "Leaves the innermost loop (for, forEach, while, count, select, findIf, apply, ...) at once; execution continues after the loop statement. count/select/apply then return what they collected so far, findIf -1, other loops nil. Outside of a loop it is ignored with a warning.", break_));
     runtime.register_sqfop(nular("continue", "Skips the rest of the current iteration of the innermost loop (for, forEach, while, count, select, findIf, apply, ...) and continues with the next one. Inside count/select/findIf the skipped iteration counts as false.", continue_));
     runtime.register_sqfop(unary("continueWith", t_any(), "Skips the rest of the current iteration of the innermost loop and makes the given value the result of that iteration (e.g. the element apply collects, or the condition count/select/findIf test).", continuewith_any));
     runtime.register_sqfop(unary("breakTo", t_string(), "Breaks out of all scopes nested inside the scope named via scopeName and continues execution in that named scope, right after the statement that entered the inner scopes.", breakto_string));
@@ -1633,6 +1777,10 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("positionCameraToWorld", t_array(), "Converts a camera space position (x right, y up, z forward) to world space (AGL). The headless camera is fixed at the player's eyes looking where the player faces (at the origin facing north without a player).", positioncameratoworld_array));
     runtime.register_sqfop(unary("isTouchingGround", t_object(), "Returns true if the object rests on the ground. With the ground flat at height 0 and no physics, this is the object (not mounted in a vehicle) being within 5 cm of height 0.", istouchingground_object));
     runtime.register_sqfop(unary("getCenterOfMass", t_object(), "Returns the object's centre of mass in model space. No PhysX mass data is loaded in this headless engine, so this is the model origin [0,0,0].", getcenterofmass_object));
+    runtime.register_sqfop(unary("selectionNames", t_object(), "Returns the named selections of the object's model. No models are loaded in this headless engine, so this is always [].", selectionnames_object));
+    runtime.register_sqfop(binary(4, "selectionNames", t_object(), t_string(), "Returns the named selections of the given LOD (by name) of the object's model. No models are loaded, so this is always [].", selectionnames_object_any));
+    runtime.register_sqfop(binary(4, "selectionNames", t_object(), t_scalar(), "Returns the named selections of the given LOD (by resolution) of the object's model. No models are loaded, so this is always [].", selectionnames_object_any));
+    runtime.register_sqfop(binary(4, "setVehiclePosition", t_object(), t_array(), "[position, markers, placement, special]: moves the object to the position (an array or object) or one of the listed markers, picked at random, within the placement radius, upright with its heading kept. The world is flat and empty: the object lands on the ground (z = 0), except that \"FLY\" lifts crewed air vehicles to their flyInHeight (50 m without config). Returns true on success.", setvehicleposition_object_array));
     runtime.register_sqfop(binary(4, "selectionPosition", t_object(), t_string(), "Returns the model space position of a named selection. No models are loaded in this headless engine, so every selection is missing and [0,0,0] is returned, as Arma does for a missing one.", selectionposition_object_any));
     runtime.register_sqfop(binary(4, "selectionPosition", t_object(), t_array(), "Returns the model space position of a named selection, [name, LOD, ...]. No models are loaded in this headless engine, so [0,0,0] is returned, as Arma does for a missing selection.", selectionposition_object_any));
     runtime.register_sqfop(unary("boundingBox", t_object(), "Returns [min, max, boundingSphereDiameter] of the object's box in model space. No 3D models are loaded in this headless engine; this is the same approximation as boundingBoxReal.", boundingbox_object));

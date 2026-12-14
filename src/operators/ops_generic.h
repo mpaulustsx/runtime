@@ -7,6 +7,7 @@
 #include "../runtime/context.h"
 #include "../runtime/instruction_set.h"
 
+#include <algorithm>
 #include <string>
 #include <memory>
 
@@ -184,6 +185,47 @@ namespace sqf
             void to(float value) { m_to = value; }
             float step() const { return m_step; }
             void step(float value) { m_step = value; }
+        };
+
+        /// <summary>
+        /// FOR type of the `for [{init}, {condition}, {step}] do {code}` form.
+        /// It is a d_for so the FOR typed `do` accepts it; do_for_code tells
+        /// the two forms apart.
+        /// </summary>
+        class d_forspec : public d_for
+        {
+        private:
+            sqf::runtime::instruction_set m_init;
+            sqf::runtime::instruction_set m_condition;
+            sqf::runtime::instruction_set m_step_code;
+
+            static bool same_code(const sqf::runtime::instruction_set& l, const sqf::runtime::instruction_set& r)
+            {
+                return std::equal(l.begin(), l.end(), r.begin(), r.end(),
+                    [](::sqf::runtime::instruction::sptr a, ::sqf::runtime::instruction::sptr b) { return a->equals(b.get()); });
+            }
+        protected:
+            bool do_equals(std::shared_ptr<sqf::runtime::data> other, bool invariant) const override
+            {
+                auto of = std::dynamic_pointer_cast<d_forspec>(other);
+                return of && same_code(m_init, of->m_init) && same_code(m_condition, of->m_condition) && same_code(m_step_code, of->m_step_code);
+            }
+        public:
+            d_forspec(sqf::runtime::instruction_set init, sqf::runtime::instruction_set condition, sqf::runtime::instruction_set step) :
+                m_init(std::move(init)), m_condition(std::move(condition)), m_step_code(std::move(step)) {}
+
+            virtual std::size_t hash() const override
+            {
+                size_t hash = 0x9e3779b9;
+                hash ^= m_init.size() + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+                hash ^= m_condition.size() + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+                hash ^= m_step_code.size() + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+                return hash;
+            }
+
+            const sqf::runtime::instruction_set& init_code() const { return m_init; }
+            const sqf::runtime::instruction_set& condition_code() const { return m_condition; }
+            const sqf::runtime::instruction_set& step_code() const { return m_step_code; }
         };
     }
 

@@ -16,6 +16,8 @@
 #include "d_group.h"
 #include "d_side.h"
 #include "d_config.h"
+#include "d_text.h"
+#include "ops_world.h"
 
 #include <algorithm>
 #include <array>
@@ -103,6 +105,7 @@ namespace
         bool simple_object = false;
         std::optional<float> owner;
         std::string speaker;
+        std::optional<std::string> face;  // setFace; unset: default_face
 
         // AI
         float skill = 0.5f;
@@ -125,6 +128,14 @@ namespace
         std::vector<knowledge_entry> knowledge;
         float score = 0;
         float rating = 0;
+        // setDestination, read back by expectedDestination
+        bool has_destination = false;
+        vec3 destination;
+        std::string planning_mode = "DoNotPlan";
+        bool force_replan = false;
+
+        // setUserActionText window texts [background, foreground] per action id
+        std::vector<std::pair<size_t, std::array<value, 2>>> action_window_texts;
 
         // animation
         std::string move;               // empty: default for the object kind
@@ -217,6 +228,9 @@ namespace
         std::vector<std::pair<std::string, float>> dynamic_simulation_distances = {
             { "GROUP", 500 }, { "VEHICLE", 350 }, { "EMPTYVEHICLE", 250 }, { "PROP", 50 }
         };
+        // setDynamicSimulationDistanceCoef multipliers. Arma only documents
+        // "IsMoving" (default 2); other classes are stored too and default 1.
+        std::vector<std::pair<std::string, float>> dynamic_simulation_coefs = { { "ISMOVING", 2 } };
         std::vector<std::weak_ptr<object>> remains_collector;
         size_t saves = 0;
     };
@@ -1485,6 +1499,33 @@ namespace
     // argument form Arma takes and otherwise ignored.
     value order_noop_unary(runtime& rt, value::cref right) { return {}; }
     value order_noop_binary(runtime& rt, value::cref left, value::cref right) { return {}; }
+
+    // setDestination only records the request (no path planning, nothing
+    // moves); expectedDestination reads it back. Before any setDestination a
+    // unit "does not plan" towards its own position.
+    value setdestination_object_array(runtime& rt, value::cref left, value::cref right)
+    {
+        auto obj = obj_of(left);
+        if (!obj) { warn_null(rt); return {}; }
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(rt, std::array<type, 3>{ t_array(), t_string(), t_boolean() })) { return {}; }
+        auto pos = position_of(rt, arr->at(0));
+        if (!pos) { rt.__logmsg(err::ExpectedArrayTypeMissmatchWeak(diag(rt), 0, t_array(), arr->at(0).type())); return {}; }
+        auto& st = state(rt, *obj);
+        st.has_destination = true;
+        st.destination = *pos;
+        st.planning_mode = str_of(arr->at(1));
+        st.force_replan = bool_of(arr->at(2));
+        return {};
+    }
+    value expecteddestination_object(runtime& rt, value::cref right)
+    {
+        auto obj = obj_of(right);
+        if (!obj) { return std::vector<value>{ vec3_value({ 0, 0, 0 }), "DoNotPlan"s, false }; }
+        auto& st = state(rt, *obj);
+        if (!st.has_destination) { return std::vector<value>{ vec3_value(obj->position()), "DoNotPlan"s, false }; }
+        return std::vector<value>{ vec3_value(st.destination), st.planning_mode, st.force_replan };
+    }
 }
 
 namespace
@@ -1533,7 +1574,10 @@ namespace
             }
             if (primary_gunner > 0 && !gunner_taken) { s.role = "gunner"; gunner_taken = true; }
             else if (primary_observer > 0 && !commander_taken) { s.role = "commander"; commander_taken = true; }
-            else { s.role = "turret"; s.person_turret = cfg_num(child, "isPersonTurret", 0) > 0; }
+            else { s.role = "turret"; }
+            // A commander seat can be an FFV turret too (Slammer UP), which
+            // allTurrets [vehicle, false] leaves out.
+            s.person_turret = cfg_num(child, "isPersonTurret", 0) > 0;
             out.push_back(s);
             auto nested = child / "Turrets";
             add_config_turrets(nested, path, out, gunner_taken, commander_taken, depth + 1);
@@ -1963,6 +2007,36 @@ namespace
         auto arr = right.data<d_array>();
         if (!arr->check_type(rt, std::array<type, 3>{ t_object(), t_string(), t_boolean() }, 1)) { return std::vector<value>{}; }
         return fullcrew_impl(rt, obj_of(arr->at(0)), arr->size() > 1 ? str_of(arr->at(1)) : "", arr->size() > 2 && bool_of(arr->at(2)));
+    }
+    // Turret paths of the vehicle's seat table (the one fullCrew reports),
+    // in seat order; the driver [-1] is never included. Without config that
+    // is the default layout's gunner [0] and commander [0,0].
+    //   allTurrets vehicle         : all turrets except FFV seats that are
+    //                                plain "turret" seats (offroad back seats)
+    //   allTurrets [vehicle, true] : every turret, FFV included
+    //   allTurrets [vehicle, false]: turrets that are not person turrets
+    value allturrets_impl(runtime& rt, const std::shared_ptr<object>& veh, std::optional<bool> include_ffv)
+    {
+        std::vector<value> out;
+        if (!veh || !veh->is_vehicle()) { return out; }
+        for (auto& s : seats_of(rt, *veh))
+        {
+            if (s.turret.empty()) { continue; }
+            if (include_ffv.has_value())
+            {
+                if (!*include_ffv && s.person_turret) { continue; }
+            }
+            else if (s.person_turret && s.role == "turret") { continue; }
+            out.push_back(path_value(s.turret));
+        }
+        return out;
+    }
+    value allturrets_object(runtime& rt, value::cref right) { return allturrets_impl(rt, obj_of(right), std::nullopt); }
+    value allturrets_array(runtime& rt, value::cref right)
+    {
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(rt, std::array<type, 2>{ t_object(), t_boolean() })) { return std::vector<value>{}; }
+        return allturrets_impl(rt, obj_of(arr->at(0)), bool_of(arr->at(1)));
     }
     value emptypositions_object_string(runtime& rt, value::cref left, value::cref right)
     {
@@ -2423,6 +2497,22 @@ namespace
         auto it = std::find_if(list.begin(), list.end(), [&](const auto& p) { return p.first == category; });
         return it == list.end() ? 0.0f : it->second;
     }
+    value setdynamicsimulationdistancecoef_string_scalar(runtime& rt, value::cref left, value::cref right)
+    {
+        auto cls = to_upper(str_of(left));
+        auto& list = session(rt).dynamic_simulation_coefs;
+        auto it = std::find_if(list.begin(), list.end(), [&](const auto& p) { return p.first == cls; });
+        if (it == list.end()) { list.emplace_back(cls, num_of(right)); }
+        else { it->second = num_of(right); }
+        return {};
+    }
+    value dynamicsimulationdistancecoef_string(runtime& rt, value::cref right)
+    {
+        auto cls = to_upper(str_of(right));
+        auto& list = session(rt).dynamic_simulation_coefs;
+        auto it = std::find_if(list.begin(), list.end(), [&](const auto& p) { return p.first == cls; });
+        return it == list.end() ? 1.0f : it->second;
+    }
     value enabledynamicsimulationsystem_boolean(runtime& rt, value::cref right)
     {
         session(rt).dynamic_simulation_system = bool_of(right);
@@ -2522,6 +2612,108 @@ namespace
         std::vector<value> out;
         for (auto& a : obj->actions()) { out.emplace_back(static_cast<float>(a.first)); }
         return out;
+    }
+    // actionParams: [title, script, arguments, priority, showWindow,
+    // hideOnUse, shortcut, condition, radius, unconscious,
+    // textWindowBackground, textWindowForeground, selection, memoryPoint].
+    // addAction stores its argument array as given, so missing optional
+    // entries take addAction's defaults here.
+    value default_action_params()
+    {
+        return std::vector<value>{ ""s, ""s, value(), 1.5f, true, true, ""s, ""s, 50.0f, false, ""s, ""s, ""s, ""s };
+    }
+    std::string script_text(value::cref v)
+    {
+        if (auto code = v.data_try<d_code>())
+        {
+            // The expression without the braces the code prints with.
+            auto text = code->to_string_sqf();
+            if (text.size() >= 2 && text.front() == '{' && text.back() == '}')
+            {
+                text = text.substr(1, text.size() - 2);
+                auto first = text.find_first_not_of(' ');
+                auto last = text.find_last_not_of(' ');
+                text = first == std::string::npos ? std::string() : text.substr(first, last - first + 1);
+            }
+            return text;
+        }
+        return str_of(v);
+    }
+    const value* find_action(const object& obj, size_t id)
+    {
+        for (auto& a : obj.actions()) { if (a.first == id) { return &a.second; } }
+        return nullptr;
+    }
+    value actionparams_object_scalar(runtime& rt, value::cref left, value::cref right)
+    {
+        auto obj = obj_of(left);
+        if (!obj) { return default_action_params(); }
+        auto id = num_of(right, -1);
+        if (id < 0) { return default_action_params(); }
+        auto* action = find_action(*obj, (size_t)id);
+        if (!action) { return default_action_params(); }
+        auto args = action->data_try<d_array>();
+        if (!args) { return default_action_params(); }
+        auto at = [&](size_t i, value def) -> value { return i < args->size() && !args->at(i).empty() ? args->at(i) : def; };
+        std::array<value, 2> texts = { ""s, ""s };
+        for (auto& t : state(rt, *obj).action_window_texts) { if (t.first == (size_t)id) { texts = t.second; } }
+        return std::vector<value>{
+            at(0, ""s),
+            script_text(at(1, ""s)),
+            args->size() > 2 ? args->at(2) : value(),
+            at(3, 1.5f),
+            at(4, true),
+            at(5, true),
+            at(6, ""s),
+            at(7, "true"s),
+            at(8, 50.0f),
+            at(9, false),
+            texts[0],
+            texts[1],
+            at(10, ""s),
+            at(11, ""s)
+        };
+    }
+    value setuseractiontext_object_array(runtime& rt, value::cref left, value::cref right)
+    {
+        auto obj = obj_of(left);
+        if (!obj) { warn_null(rt); return {}; }
+        auto arr = right.data<d_array>();
+        if (arr->size() < 2 || arr->size() > 4)
+        {
+            rt.__logmsg(err::ExpectedArraySizeMissmatch(diag(rt), 2, 4, arr->size()));
+            return {};
+        }
+        if (!arr->at(0).is<t_scalar>())
+        {
+            rt.__logmsg(err::ExpectedArrayTypeMissmatch(diag(rt), 0, t_scalar(), arr->at(0).type()));
+            return {};
+        }
+        for (size_t i = 1; i < arr->size(); ++i)
+        {
+            if (!arr->at(i).is<t_string>() && !arr->at(i).is<t_text>())
+            {
+                rt.__logmsg(err::ExpectedArrayTypeMissmatch(diag(rt), i, std::array<type, 2>{ t_string(), t_text() }, arr->at(i).type()));
+                return {};
+            }
+        }
+        auto id = num_of(arr->at(0), -1);
+        if (id < 0) { return {}; }
+        auto* action = find_action(*obj, (size_t)id);
+        if (!action) { return {}; }
+        // A new array: the stored one is the very array the script passed to
+        // addAction, which must not change under it.
+        auto old_args = action->data_try<d_array>();
+        auto args = old_args ? std::make_shared<d_array>(old_args->value()) : std::make_shared<d_array>();
+        if (args->empty()) { args->push_back(arr->at(1)); }
+        else { (*args)[0] = arr->at(1); }
+        obj->set_action((size_t)id, value(args));
+        std::array<value, 2> texts = { arr->size() > 2 ? arr->at(2) : value(""s), arr->size() > 3 ? arr->at(3) : value(""s) };
+        auto& list = state(rt, *obj).action_window_texts;
+        auto it = std::find_if(list.begin(), list.end(), [&](const auto& t) { return t.first == (size_t)id; });
+        if (it == list.end()) { list.emplace_back((size_t)id, texts); }
+        else { it->second = texts; }
+        return {};
     }
     value removeallactions_object(runtime& rt, value::cref right)
     {
@@ -2668,6 +2860,26 @@ namespace
         auto obj = obj_of(left);
         if (!obj) { warn_null(rt); return {}; }
         state(rt, *obj).speaker = str_of(right);
+        return {};
+    }
+    // No identities (CfgIdentities/CfgFaces) are applied to units here, so
+    // every man starts with the same stock Arma 3 face class until setFace
+    // changes it. Anything that is not a man has no face.
+    const std::string default_face = "WhiteHead_01";
+    bool has_face(runtime& rt, const object& o) { return sqf::operators::world::is_kind_of(rt, o, "CAManBase"); }
+    value face_object(runtime& rt, value::cref right)
+    {
+        auto obj = obj_of(right);
+        if (!obj || !has_face(rt, *obj)) { return ""s; }
+        auto& st = state(rt, *obj);
+        return st.face.has_value() ? *st.face : default_face;
+    }
+    value setface_object_string(runtime& rt, value::cref left, value::cref right)
+    {
+        auto obj = obj_of(left);
+        if (!obj) { warn_null(rt); return {}; }
+        if (!has_face(rt, *obj)) { return {}; }
+        state(rt, *obj).face = str_of(right);
         return {};
     }
     value synchronizedobjects_object(runtime& rt, value::cref right)
@@ -3289,6 +3501,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "targetsQuery", t_object(), t_array(), "Returns [[accuracy, target, side, type, position, age], ...] for the revealed targets, [targetIgnore, side, type, position, maxAge].", targetsquery_object_array));
 
     // ------------------------------------------------------- accepted orders
+    runtime.register_sqfop(binary(4, "setDestination", t_object(), t_array(), "[position, planningMode, forceReplan]: sets the destination for the unit's path planning. Nothing plans or moves here; it is read back by expectedDestination.", setdestination_object_array));
+    runtime.register_sqfop(unary("expectedDestination", t_object(), "Returns [position, planningMode, forceReplan] as last given to setDestination, or [unit position, \"DoNotPlan\", false] before that.", expecteddestination_object));
     runtime.register_sqfop(unary("doStop", t_object(), "Orders the unit to stop. There is no AI to carry orders out; accepted and ignored.", order_noop_unary));
     runtime.register_sqfop(unary("doStop", t_array(), "Orders the units to stop. There is no AI to carry orders out; accepted and ignored.", order_noop_unary));
     for (auto name : { "doFollow", "doTarget", "doFire" })
@@ -3340,6 +3554,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "leaveVehicle", t_group(), t_object(), "The group stops using the vehicle: removed from its vehicles, its units unassigned and moved out at once.", leavevehicle_any_object));
     runtime.register_sqfop(binary(4, "addVehicle", t_group(), t_object(), "Adds the vehicle to the group's vehicles (assignedVehicles).", addvehicle_group_object));
     runtime.register_sqfop(unary("assignedVehicles", t_group(), "Returns the vehicles added to the group with addVehicle.", assignedvehicles_group));
+    runtime.register_sqfop(unary("allTurrets", t_object(), "Returns the turret paths of the vehicle (gunner, commander and other turrets, no FFV cargo seats; never the driver [-1]). Seats come from CfgVehicles Turrets when the config is known, otherwise gunner [0] and commander [0,0].", allturrets_object));
+    runtime.register_sqfop(unary("allTurrets", t_array(), "allTurrets [vehicle, includeFFV]: every turret path including person (FFV) turrets when true, only non-FFV turrets when false.", allturrets_array));
     runtime.register_sqfop(unary("fullCrew", t_object(), "Returns [[unit, role, cargoIndex, turretPath, isPersonTurret], ...] of the occupied seats. Seats come from CfgVehicles when the vehicle's config is known, otherwise driver, gunner [0], commander [0,0] and 8 cargo seats.", fullcrew_object));
     runtime.register_sqfop(unary("fullCrew", t_array(), "fullCrew [vehicle, type, includeEmpty]: seats of the role (\"\" for all), empty ones with objNull when includeEmpty.", fullcrew_array));
     runtime.register_sqfop(binary(4, "emptyPositions", t_object(), t_string(), "Returns the number of free Driver/Gunner/Commander/Cargo seats.", emptypositions_object_string));
@@ -3396,6 +3612,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "triggerDynamicSimulation", t_object(), t_boolean(), "Sets whether the object wakes up dynamically simulated entities; read back by canTriggerDynamicSimulation.", triggerdynamicsimulation_object_boolean));
     runtime.register_sqfop(unary("canTriggerDynamicSimulation", t_object(), "Checks if the object wakes up dynamically simulated entities (default: only the player).", cantriggerdynamicsimulation_object));
     runtime.register_sqfop(binary(4, "setDynamicSimulationDistance", t_string(), t_scalar(), "Sets the activation distance of a category (Group, Vehicle, EmptyVehicle, Prop).", setdynamicsimulationdistance_string_scalar));
+    runtime.register_sqfop(binary(4, "setDynamicSimulationDistanceCoef", t_string(), t_scalar(), "Sets the activation distance multiplier of a class (\"IsMoving\", default 2); read back by dynamicSimulationDistanceCoef. Other class names are stored as well.", setdynamicsimulationdistancecoef_string_scalar));
+    runtime.register_sqfop(unary("dynamicSimulationDistanceCoef", t_string(), "Returns the activation distance multiplier of a class (\"IsMoving\" defaults to 2, classes never set to 1).", dynamicsimulationdistancecoef_string));
     runtime.register_sqfop(unary("dynamicSimulationDistance", t_string(), "Returns the activation distance of a category (defaults 500/350/250/50).", dynamicsimulationdistance_string));
     runtime.register_sqfop(unary("enableDynamicSimulationSystem", t_boolean(), "Enables/disables the dynamic simulation system; read back by dynamicSimulationSystemEnabled. Nothing is ever frozen by it here.", enabledynamicsimulationsystem_boolean));
     runtime.register_sqfop(nular("dynamicSimulationSystemEnabled", "Checks if the dynamic simulation system is enabled (default false).", dynamicsimulationsystemenabled_));
@@ -3412,6 +3630,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("isSimpleObject", t_object(), "Checks if the object was created by createSimpleObject.", issimpleobject_object));
     runtime.register_sqfop(unary("actionIDs", t_object(), "Returns the ids of the actions added with addAction (and not removed), [] for objNull.", actionids_object));
     runtime.register_sqfop(unary("removeAllActions", t_object(), "Removes all actions added with addAction.", removeallactions_object));
+    runtime.register_sqfop(binary(4, "actionParams", t_object(), t_scalar(), "Returns [title, script, arguments, priority, showWindow, hideOnUse, shortcut, condition, radius, unconscious, textWindowBackground, textWindowForeground, selection, memoryPoint] of an action added with addAction (addAction's defaults for the arguments it was not given). objNull or an unknown id give [\"\", \"\", nil, 1.5, true, true, \"\", \"\", 50, false, \"\", \"\", \"\", \"\"].", actionparams_object_scalar));
+    runtime.register_sqfop(binary(4, "setUserActionText", t_object(), t_array(), "[actionId, text, textWindowBackground, textWindowForeground]: changes the title of an action added with addAction (and its window texts); read back by actionParams.", setuseractiontext_object_array));
     runtime.register_sqfop(binary(4, "setOwner", t_object(), t_scalar(), "Transfers ownership to a machine id (>= 2); read back by owner. Returns success.", setowner_object_scalar));
     runtime.register_sqfop(binary(4, "setGroupOwner", t_group(), t_scalar(), "Transfers the group (and its units) to a machine id (>= 2); read back by groupOwner/owner. Returns success.", setgroupowner_group_scalar));
     runtime.register_sqfop(unary("groupOwner", t_group(), "Returns the machine id owning the group (2 unless setGroupOwner changed it).", groupowner_group));
@@ -3437,6 +3657,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "setConvoySeparation", t_object(), t_scalar(), "Sets the convoy separation. No convoy is driven; stored only.", setconvoyseparation_object_scalar));
     runtime.register_sqfop(binary(4, "setAutonomous", t_object(), t_boolean(), "Sets a UAV/turret autonomous; read back by isAutonomous.", setautonomous_object_boolean));
     runtime.register_sqfop(unary("isAutonomous", t_object(), "Checks if the UAV/turret is autonomous.", isautonomous_object));
+    runtime.register_sqfop(unary("face", t_object(), "Returns the unit's face class (setFace). Men default to \"WhiteHead_01\" as no identities are loaded; anything else and objNull give \"\".", face_object));
+    runtime.register_sqfop(binary(4, "setFace", t_object(), t_string(), "Sets the face class of a man; read back by face.", setface_object_string));
     runtime.register_sqfop(unary("speaker", t_object(), "Returns the unit's speaker (setSpeaker), \"\" by default: no identities are loaded.", speaker_object));
     runtime.register_sqfop(binary(4, "setSpeaker", t_object(), t_string(), "Sets the unit's speaker; read back by speaker.", setspeaker_object_string));
     runtime.register_sqfop(unary("synchronizedObjects", t_object(), "Returns the objects synchronized in the editor. No editor placement exists, so this is always [].", synchronizedobjects_object));

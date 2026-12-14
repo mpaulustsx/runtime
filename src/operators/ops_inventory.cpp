@@ -562,6 +562,9 @@ namespace
         std::array<std::string, LNK_COUNT> linked;
         std::string selected_weapon;
         std::string selected_muzzle;
+        // fire mode chosen with selectWeapon [weapon, muzzle, mode] for the
+        // selection above; cleared whenever the selection changes
+        std::string selected_mode;
 
         std::vector<turret_weapon_t> turret_weapons;
         std::vector<turret_magazine_t> turret_magazines;
@@ -2723,6 +2726,7 @@ namespace
         auto muzzle = str_of(right);
         if (!obj || muzzle.empty()) { return {}; }
         auto& st = state_of(rt, obj);
+        st.selected_mode.clear();
         if (!is_unit(rt, obj))
         {
             for (auto& tw : st.turret_weapons) { if (iequals(tw.cls, muzzle)) { st.selected_weapon = tw.cls; break; } }
@@ -2757,7 +2761,126 @@ namespace
         {
             if (!muzzle.empty() && muzzle_index(rt, *w, muzzle) == 1) { st.selected_muzzle = muzzle; }
         }
+        st.selected_mode = str_of(elem(arr, 2));
         return {};
+    }
+    // weaponState: [weapon, muzzle, firemode, magazine, ammoCount,
+    // roundReloadPhase, magazineReloadPhase] of the selected (or given)
+    // weapon. Nothing ever reloads here, so both phases are 0, except that
+    // roundReloadPhase is -1 when the muzzle has no magazine, as in Arma.
+    // The fire mode is the one selectWeapon [weapon, muzzle, mode] chose,
+    // else the muzzle's first config modes[] entry ("this" meaning the
+    // muzzle itself), else "Single" for classes without config.
+    value empty_weapon_state() { return array_value({ "", "", "", "", 0, 0, 0 }); }
+    value weapon_state_value(const std::string& weapon, const std::string& muzzle, const std::string& mode, const magazine_t* mag)
+    {
+        return array_value({ weapon, muzzle, mode, mag ? mag->cls : std::string(), mag ? mag->ammo : 0, mag ? 0 : -1, 0 });
+    }
+    std::string default_fire_mode(runtime& rt, const std::string& weapon, const std::string& muzzle)
+    {
+        auto w = cfg_class(rt, "CfgWeapons", weapon);
+        if (w.empty()) { return "Single"; }
+        auto m = iequals(weapon, muzzle) ? w : cfg_child(rt, w, muzzle);
+        if (m.empty()) { return muzzle; }
+        auto modes = cfg_strings(rt, m, "modes");
+        if (modes.empty() || iequals(modes.front(), "this")) { return muzzle; }
+        return modes.front();
+    }
+    std::string fire_mode(runtime& rt, inv_state& st, const std::string& weapon, const std::string& muzzle)
+    {
+        auto selected_muzzle = st.selected_muzzle.empty() ? st.selected_weapon : st.selected_muzzle;
+        if (!st.selected_mode.empty() && iequals(st.selected_weapon, weapon) && iequals(selected_muzzle, muzzle)) { return st.selected_mode; }
+        return default_fire_mode(rt, weapon, muzzle);
+    }
+    // Unit: the current weapon, or the weapon (searched first) or muzzle
+    // given. A weapon whose second muzzle is selected reports that muzzle.
+    value unit_weapon_state(runtime& rt, inv_state& st, const std::string& weapon_or_muzzle)
+    {
+        auto name = weapon_or_muzzle.empty() ? unit_current_weapon(st) : weapon_or_muzzle;
+        if (name.empty()) { return empty_weapon_state(); }
+        if (auto* w = find_weapon(st, name))
+        {
+            bool second = !st.selected_muzzle.empty() && iequals(st.selected_weapon, w->cls) && muzzle_index(rt, *w, st.selected_muzzle) == 1;
+            auto muzzle = second ? st.selected_muzzle : w->cls;
+            auto& mag = second ? w->mag2 : w->mag;
+            return weapon_state_value(w->cls, muzzle, fire_mode(rt, st, w->cls, muzzle), mag ? &*mag : nullptr);
+        }
+        for (const auto& e : st.extra_weapons)
+        {
+            // Throw/Put: their muzzles are config classes this model does not track
+            if (iequals(e, name)) { return weapon_state_value(e, e, fire_mode(rt, st, e, e), nullptr); }
+        }
+        for (auto* w : st.weapons())
+        {
+            if (muzzle_index(rt, *w, name) == 1)
+            {
+                auto muzzles = weapon_muzzles(rt, w->cls);
+                auto muzzle = muzzle_name(w->cls, muzzles, 1);
+                return weapon_state_value(w->cls, muzzle, fire_mode(rt, st, w->cls, muzzle), w->mag2 ? &*w->mag2 : nullptr);
+            }
+        }
+        return empty_weapon_state();
+    }
+    // Vehicle: a turret weapon of the given turret (the selected one, else
+    // the turret's first, as currentWeapon does) and its first compatible
+    // magazine on that turret - any magazine of the turret when the weapon
+    // has no config to tell compatibility.
+    value vehicle_weapon_state(runtime& rt, inv_state& st, std::optional<turret_path> turret, const std::string& weapon, const std::string& muzzle_arg, const std::string& mode_arg)
+    {
+        const turret_weapon_t* tw = nullptr;
+        auto on_turret = [&](const turret_weapon_t& t) { return !turret || t.turret == *turret; };
+        for (auto& t : st.turret_weapons)
+        {
+            if (!on_turret(t)) { continue; }
+            if (!weapon.empty() ? iequals(t.cls, weapon) : iequals(t.cls, st.selected_weapon)) { tw = &t; break; }
+        }
+        if (!tw && weapon.empty())
+        {
+            for (auto& t : st.turret_weapons) { if (on_turret(t)) { tw = &t; break; } }
+        }
+        if (!tw) { return empty_weapon_state(); }
+        auto muzzle = muzzle_arg.empty() ? muzzle_name(tw->cls, weapon_muzzles(rt, tw->cls), 0) : muzzle_arg;
+        auto compatible = vehicle_weapon_magazines(rt, tw->cls);
+        const magazine_t* mag = nullptr;
+        for (auto& tm : st.turret_magazines)
+        {
+            if (tm.turret != tw->turret) { continue; }
+            if (compatible.empty() || contains_lower(compatible, tm.mag.cls)) { mag = &tm.mag; break; }
+        }
+        auto mode = !mode_arg.empty() ? mode_arg
+            : (iequals(st.selected_weapon, tw->cls) && !st.selected_mode.empty()) ? st.selected_mode
+            : default_fire_mode(rt, tw->cls, muzzle);
+        return weapon_state_value(tw->cls, muzzle, mode, mag);
+    }
+    value weaponstate_object(runtime& rt, value::cref right)
+    {
+        auto obj = obj_of(right);
+        if (!obj) { return empty_weapon_state(); }
+        auto& st = state_of(rt, obj);
+        if (is_unit(rt, obj)) { return unit_weapon_state(rt, st, ""); }
+        return vehicle_weapon_state(rt, st, std::nullopt, "", "", "");
+    }
+    value weaponstate_array(runtime& rt, value::cref right)
+    {
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(rt, std::array<type, 5>{ t_object(), t_array(), t_string(), t_string(), t_string() }, 2)) { return empty_weapon_state(); }
+        auto obj = obj_of(arr->at(0));
+        if (!obj) { return empty_weapon_state(); }
+        auto weapon = arr->size() > 2 ? str_of(arr->at(2)) : std::string();
+        auto muzzle = arr->size() > 3 ? str_of(arr->at(3)) : std::string();
+        auto mode = arr->size() > 4 ? str_of(arr->at(4)) : std::string();
+        auto& st = state_of(rt, obj);
+        if (is_unit(rt, obj)) { return unit_weapon_state(rt, st, weapon.empty() ? muzzle : weapon); }
+        return vehicle_weapon_state(rt, st, parse_turret(arr->at(1)), weapon, muzzle, mode);
+    }
+    value weaponstate_object_string(runtime& rt, value::cref left, value::cref right)
+    {
+        auto obj = obj_of(left);
+        auto name = str_of(right);
+        if (!obj || name.empty()) { return empty_weapon_state(); }
+        auto& st = state_of(rt, obj);
+        if (is_unit(rt, obj)) { return unit_weapon_state(rt, st, name); }
+        return vehicle_weapon_state(rt, st, std::nullopt, name, "", "");
     }
     value ammo_object_string(runtime& rt, value::cref left, value::cref right)
     {
@@ -2972,6 +3095,9 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("currentWeapon", t_object(), "Returns the unit's selected weapon - or, when nothing (still held) was selected, its primary weapon, handgun or launcher in that order - or \"\".", currentweapon_object));
     runtime.register_sqfop(unary("currentMuzzle", t_object(), "Returns the selected muzzle of the unit's current weapon (the weapon class for its own muzzle), or \"\".", currentmuzzle_object));
     runtime.register_sqfop(unary("currentMagazine", t_object(), "Returns the class name of the magazine loaded in the current weapon's selected muzzle, or \"\".", currentmagazine_object));
+    runtime.register_sqfop(unary("weaponState", t_object(), "Returns [weapon, muzzle, firemode, magazine, ammoCount, roundReloadPhase, magazineReloadPhase] of the unit's current weapon (a vehicle: its selected or first turret weapon); [\"\",\"\",\"\",\"\",0,0,0] when there is none. Nothing reloads here: the phases are 0, roundReloadPhase -1 without a magazine. The fire mode is the one selectWeapon chose, else the first config mode, else \"Single\".", weaponstate_object));
+    runtime.register_sqfop(unary("weaponState", t_array(), "weaponState [vehicle, turretPath, weapon, muzzle, firemode]: the state of the given (else selected, else first) weapon of the turret. For a unit the turret path is ignored.", weaponstate_array));
+    runtime.register_sqfop(binary(4, "weaponState", t_object(), t_string(), "unit weaponState weaponOrMuzzle: the state of the given weapon (searched first) or muzzle.", weaponstate_object_string));
     runtime.register_sqfop(binary(4, "ammo", t_object(), t_string(), "Returns the ammo count of the magazine loaded in the given muzzle (weapon class or grenade launcher muzzle) of the unit, or of a vehicle weapon's first compatible turret magazine (needs config), 0 if none.", ammo_object_string));
     runtime.register_sqfop(binary(4, "setAmmo", t_object(), t_array(), "[muzzle, count]: sets the ammo count of the magazine loaded in the given muzzle, clamped to the magazine capacity.", setammo_object_array));
     runtime.register_sqfop(unary("needReload", t_object(), "Returns 1 when the magazine of the unit's current weapon is empty or missing, 0 otherwise.", needreload_object));

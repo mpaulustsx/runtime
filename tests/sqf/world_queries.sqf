@@ -87,6 +87,36 @@
         deleteVehicle _agent;
         _r
     }], [false, [10, 20, 0]]],
+    ["assertEqual", ["nearestObject of a position returns the closest object", {
+        private _a = "Box_F" createVehicle [7000, 7000, 0];
+        private _b = "Box_F" createVehicle [7004, 7000, 0];
+        private _r = [nearestObject [7003, 7000, 0] isEqualTo _b, nearestObject [7001, 7000] isEqualTo _a, isNull nearestObject [[7000, 7000, 0], "House"]];
+        deleteVehicle _a;
+        deleteVehicle _b;
+        _r
+    }], [true, true, true]],
+    ["assertEqual", ["nearestObjects type filters", {
+        private _a = "Box_F" createVehicle [7000, 7000, 0];
+        private _b = createAgent ["C_man_1", [7004, 7000, 0], [], 0, "NONE"];
+        private _r = [
+            nearestObjects [[7000, 7000, 0], [], 10] isEqualTo [_a, _b],
+            nearestObjects [[7000, 7000, 0], ["All"], 10] isEqualTo [_a, _b],
+            nearestObjects [[7005, 7000, 0], ["All"], 10] isEqualTo [_b, _a],
+            nearestObjects [[7000, 7000, 0], ["Man"], 10] isEqualTo [_b],
+            nearestObjects [[7000, 7000, 0], ["House"], 10],
+            nearestObjects [[7000, 7000, 0], ["House"], 10, true]
+        ];
+        deleteVehicle _a;
+        deleteVehicle _b;
+        _r
+    }], [true, true, true, true, [], []]],
+    ["assertEqual", ["boundingBoxReal includes the bounding sphere diameter", {
+        private _a = "Box_F" createVehicle [7000, 7000, 0];
+        private _bb = boundingBoxReal _a;
+        private _r = [count _bb, round ((_bb select 2) * 1000)];
+        deleteVehicle _a;
+        _r
+    }], [3, 9644]],
     ["assertEqual", ["location properties round trip", {
         private _loc = createLocation ["NameVillage", [10, 10, 0], 5, 6];
         _loc setSize [7, 8];

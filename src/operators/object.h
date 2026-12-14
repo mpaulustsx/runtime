@@ -162,6 +162,22 @@ namespace sqf
             /// </summary>
             /// <returns></returns>
             std::shared_ptr<d_object> parent_object() const { return m_parent_object; }
+            void parent_object(std::shared_ptr<d_object> val) { m_parent_object = std::move(val); }
+
+            /// <summary>
+            /// Replaces all crew slots at once, bypassing the config-driven seat
+            /// checks of driver()/gunner()/commander()/soldiers(). Seat layout and
+            /// the parent_object links of the seated units are owned by
+            /// ops_units.cpp, which mirrors its seat table here so crew/driver/
+            /// gunner/commander/vehicle/in keep agreeing with it.
+            /// </summary>
+            void set_crew(std::shared_ptr<d_object> driver, std::shared_ptr<d_object> gunner, std::shared_ptr<d_object> commander, std::vector<std::shared_ptr<d_object>> others)
+            {
+                m_driver = std::move(driver);
+                m_gunner = std::move(gunner);
+                m_commander = std::move(commander);
+                m_soldiers.m_inner = std::move(others);
+            }
 
             std::shared_ptr<d_object> driver() const { return m_driver; }
             void driver(std::shared_ptr<d_object> val);

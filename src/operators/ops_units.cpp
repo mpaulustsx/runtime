@@ -17,6 +17,7 @@
 #include "d_side.h"
 #include "d_config.h"
 #include "d_text.h"
+#include "ops_world.h"
 
 #include <algorithm>
 #include <array>
@@ -104,6 +105,7 @@ namespace
         bool simple_object = false;
         std::optional<float> owner;
         std::string speaker;
+        std::optional<std::string> face;  // setFace; unset: default_face
 
         // AI
         float skill = 0.5f;
@@ -2808,6 +2810,26 @@ namespace
         state(rt, *obj).speaker = str_of(right);
         return {};
     }
+    // No identities (CfgIdentities/CfgFaces) are applied to units here, so
+    // every man starts with the same stock Arma 3 face class until setFace
+    // changes it. Anything that is not a man has no face.
+    const std::string default_face = "WhiteHead_01";
+    bool has_face(runtime& rt, const object& o) { return sqf::operators::world::is_kind_of(rt, o, "CAManBase"); }
+    value face_object(runtime& rt, value::cref right)
+    {
+        auto obj = obj_of(right);
+        if (!obj || !has_face(rt, *obj)) { return ""s; }
+        auto& st = state(rt, *obj);
+        return st.face.has_value() ? *st.face : default_face;
+    }
+    value setface_object_string(runtime& rt, value::cref left, value::cref right)
+    {
+        auto obj = obj_of(left);
+        if (!obj) { warn_null(rt); return {}; }
+        if (!has_face(rt, *obj)) { return {}; }
+        state(rt, *obj).face = str_of(right);
+        return {};
+    }
     value synchronizedobjects_object(runtime& rt, value::cref right)
     {
         // No editor placement exists, so nothing is synchronized.
@@ -3579,6 +3601,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "setConvoySeparation", t_object(), t_scalar(), "Sets the convoy separation. No convoy is driven; stored only.", setconvoyseparation_object_scalar));
     runtime.register_sqfop(binary(4, "setAutonomous", t_object(), t_boolean(), "Sets a UAV/turret autonomous; read back by isAutonomous.", setautonomous_object_boolean));
     runtime.register_sqfop(unary("isAutonomous", t_object(), "Checks if the UAV/turret is autonomous.", isautonomous_object));
+    runtime.register_sqfop(unary("face", t_object(), "Returns the unit's face class (setFace). Men default to \"WhiteHead_01\" as no identities are loaded; anything else and objNull give \"\".", face_object));
+    runtime.register_sqfop(binary(4, "setFace", t_object(), t_string(), "Sets the face class of a man; read back by face.", setface_object_string));
     runtime.register_sqfop(unary("speaker", t_object(), "Returns the unit's speaker (setSpeaker), \"\" by default: no identities are loaded.", speaker_object));
     runtime.register_sqfop(binary(4, "setSpeaker", t_object(), t_string(), "Sets the unit's speaker; read back by speaker.", setspeaker_object_string));
     runtime.register_sqfop(unary("synchronizedObjects", t_object(), "Returns the objects synchronized in the editor. No editor placement exists, so this is always [].", synchronizedobjects_object));

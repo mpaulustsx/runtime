@@ -117,6 +117,9 @@
     ["assertException", ["compileFinal of invalid code fails like compile", {
         compileFinal "1 +"
     }]],
+    ["assertEqual", ["toArray returns byte values 0-255 and inverts toString", {
+        [toArray "abc", toArray toString [224, 65, 255], toArray "ä"]
+    }], [[97, 98, 99], [224, 65, 255], [195, 164]]],
     ["assertEqual", ["worldName is Altis", {
         [worldName, toLower worldName == "altis"]
     }], ["Altis", true]],

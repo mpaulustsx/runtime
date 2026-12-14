@@ -125,8 +125,8 @@ void cli::handle_files()
                     if (verbose()) { std::cout << "Parsing file '" << path << "'" << std::endl; }
                     if (m_parse_only)
                     {
-                        auto success = !m_runtime.parser_config().check_syntax(*ppedStr, info);
-                        m_good = m_good && !success;
+                        auto success = m_runtime.parser_config().check_syntax(*ppedStr, info);
+                        m_good = m_good && success;
                     }
                     else
                     {
@@ -156,7 +156,7 @@ void cli::handle_files()
                     if (m_parse_only)
                     {
                         auto success = sqc_parser.check_syntax(m_runtime, *ppedStr, { path.string(), {} });
-                        m_good = m_good && !success;
+                        m_good = m_good && success;
                     }
                     else
                     {
@@ -192,7 +192,7 @@ void cli::handle_files()
                     if (m_parse_only)
                     {
                         auto success = m_runtime.parser_sqf().check_syntax(m_runtime, *ppedStr, { path.string(), {} });
-                        m_good = m_good && !success;
+                        m_good = m_good && success;
                     }
                     else
                     {
@@ -237,7 +237,7 @@ void cli::handle_files()
                     if (m_parse_only)
                     {
                         auto success = sqc_parser.check_syntax(m_runtime, *ppedStr, { path.string(), {} });
-                        m_good = m_good && !success;
+                        m_good = m_good && success;
                     }
                     else
                     {

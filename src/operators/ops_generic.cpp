@@ -499,6 +499,135 @@ namespace
         runtime.context_active().push_frame(f);
         return { };
     }
+    value for_array(runtime& runtime, value::cref right)
+    {
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(runtime, t_code(), 3))
+        {
+            return {};
+        }
+        return std::make_shared<d_forspec>(
+            arr->at(0).data<d_code, instruction_set>(),
+            arr->at(1).data<d_code, instruction_set>(),
+            arr->at(2).data<d_code, instruction_set>());
+    }
+    // for [{init}, {condition}, {step}] do {code}
+    //
+    // One frame runs the four code blocks in turn - init once, then
+    // condition, code and step until the condition is false - by swapping
+    // its instruction set, like while does. The frame's variables are the
+    // scope of the whole loop, so what init defines (`private _i = 0`) lives
+    // through every iteration. Variables the code block introduces itself
+    // are dropped after each iteration, as Arma runs the code in a fresh
+    // child scope. The last code result is the loop's result.
+    class behavior_forspec_exit : public frame::behavior
+    {
+    public:
+        loop_kind loop() const override { return loop_kind::loop; }
+    private:
+        enum class mode { init, condition, code, step };
+        std::shared_ptr<d_forspec> m_for;
+        instruction_set m_code;
+        mode m_mode;
+        std::vector<std::string> m_loop_variables;
+        value m_last;
+
+        void drop_code_variables(frame& frame)
+        {
+            std::vector<std::pair<std::string, value>> keep;
+            for (auto& name : m_loop_variables)
+            {
+                if (frame.contains(name))
+                {
+                    keep.emplace_back(name, frame[name]);
+                }
+            }
+            frame.clear_value_scope();
+            for (auto& it : keep)
+            {
+                frame[it.first] = it.second;
+            }
+        }
+    public:
+        behavior_forspec_exit(std::shared_ptr<d_forspec> spec, instruction_set code) :
+            m_for(std::move(spec)), m_code(std::move(code)), m_mode(mode::init) {}
+
+        virtual instruction_set get_instruction_set(frame& frame) override
+        {
+            switch (m_mode)
+            {
+            case mode::condition: return m_for->condition_code();
+            case mode::code: return m_code;
+            case mode::step: return m_for->step_code();
+            default: return m_for->init_code();
+            }
+        }
+        virtual result enact(sqf::runtime::runtime& runtime, sqf::runtime::frame& frame) override
+        {
+            auto& context = runtime.context_active();
+            switch (m_mode)
+            {
+            case mode::init:
+                context.clear_values();
+                m_mode = mode::condition;
+                return result::exchange;
+            case mode::condition:
+            {
+                auto res = context.pop_value();
+                bool next = false;
+                if (!res.has_value())
+                {
+                    runtime.__logmsg(logmessage::runtime::CallstackFoundNoValue(frame.diag_info_from_position(), "for"s));
+                }
+                else if (res->is<t_boolean>())
+                {
+                    next = res->data<d_boolean, bool>();
+                }
+                else if (res->empty())
+                {
+                    runtime.__logmsg(logmessage::runtime::TypeMissmatchWeak(frame.diag_info_from_position(), t_boolean(), res->type()));
+                }
+                else
+                {
+                    runtime.__logmsg(logmessage::runtime::TypeMissmatch(frame.diag_info_from_position(), t_boolean(), res->type()));
+                }
+                context.clear_values();
+                if (!next)
+                {
+                    context.push_value(m_last);
+                    return result::ok;
+                }
+                m_loop_variables.clear();
+                for (auto& it : frame)
+                {
+                    m_loop_variables.push_back(it.first);
+                }
+                m_mode = mode::code;
+                return result::exchange;
+            }
+            case mode::code:
+            {
+                auto res = context.pop_value();
+                m_last = res.has_value() ? *res : value{};
+                context.clear_values();
+                drop_code_variables(frame);
+                m_mode = mode::step;
+                return result::exchange;
+            }
+            case mode::step:
+            default:
+                context.clear_values();
+                m_mode = mode::condition;
+                return result::exchange;
+            }
+        }
+    };
+    value do_forspec_code(runtime& runtime, const std::shared_ptr<d_forspec>& spec, value::cref right)
+    {
+        frame f(runtime.default_value_scope(), spec->init_code(), std::make_shared<behavior_forspec_exit>(spec, right.data<d_code, instruction_set>()));
+        runtime.context_active().push_frame(f);
+        return {};
+    }
     value for_string(runtime& runtime, value::cref right)
     {
         auto str = right.data<d_string, std::string>();
@@ -570,6 +699,10 @@ namespace
             };
         };
 
+        if (auto spec = left.data_try<d_forspec>())
+        {
+            return do_forspec_code(runtime, spec, right);
+        }
         auto fordata = left.data<d_for>();
         {
             /*
@@ -2352,6 +2485,7 @@ void sqf::operators::ops_generic(sqf::runtime::runtime& runtime)
 
     runtime.register_sqfop(binary(4, "do", t_while(), t_code(), "Executes provided code as long as while condition evaluates to true.", do_while_code));
     runtime.register_sqfop(unary("for", t_string(), "Creates a FOR type for usage in 'for <var> from <start> to <end> [ step <stepsize> ] do <code>' construct.", for_string));
+    runtime.register_sqfop(unary("for", t_array(), "Creates a FOR type for usage in 'for [{init}, {condition}, {step}] do <code>' construct: init runs once, then code and step run while condition is true. Variables init defines live for the whole loop.", for_array));
     runtime.register_sqfop(binary(4, "from", t_for(), t_scalar(), "Sets the start index in a FOR type construct.", from_for_scalar));
     runtime.register_sqfop(binary(4, "to", t_for(), t_scalar(), "Sets the end index in a FOR type construct.", to_for_scalar));
     runtime.register_sqfop(binary(4, "step", t_for(), t_scalar(), "Sets the step size (default: 1) in a FOR type construct.", step_for_scalar));

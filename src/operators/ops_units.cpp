@@ -16,6 +16,7 @@
 #include "d_group.h"
 #include "d_side.h"
 #include "d_config.h"
+#include "d_text.h"
 
 #include <algorithm>
 #include <array>
@@ -125,6 +126,8 @@ namespace
         std::vector<knowledge_entry> knowledge;
         float score = 0;
         float rating = 0;
+        // setUserActionText window texts [background, foreground] per action id
+        std::vector<std::pair<size_t, std::array<value, 2>>> action_window_texts;
 
         // animation
         std::string move;               // empty: default for the object kind
@@ -2523,6 +2526,108 @@ namespace
         for (auto& a : obj->actions()) { out.emplace_back(static_cast<float>(a.first)); }
         return out;
     }
+    // actionParams: [title, script, arguments, priority, showWindow,
+    // hideOnUse, shortcut, condition, radius, unconscious,
+    // textWindowBackground, textWindowForeground, selection, memoryPoint].
+    // addAction stores its argument array as given, so missing optional
+    // entries take addAction's defaults here.
+    value default_action_params()
+    {
+        return std::vector<value>{ ""s, ""s, value(), 1.5f, true, true, ""s, ""s, 50.0f, false, ""s, ""s, ""s, ""s };
+    }
+    std::string script_text(value::cref v)
+    {
+        if (auto code = v.data_try<d_code>())
+        {
+            // The expression without the braces the code prints with.
+            auto text = code->to_string_sqf();
+            if (text.size() >= 2 && text.front() == '{' && text.back() == '}')
+            {
+                text = text.substr(1, text.size() - 2);
+                auto first = text.find_first_not_of(' ');
+                auto last = text.find_last_not_of(' ');
+                text = first == std::string::npos ? std::string() : text.substr(first, last - first + 1);
+            }
+            return text;
+        }
+        return str_of(v);
+    }
+    const value* find_action(const object& obj, size_t id)
+    {
+        for (auto& a : obj.actions()) { if (a.first == id) { return &a.second; } }
+        return nullptr;
+    }
+    value actionparams_object_scalar(runtime& rt, value::cref left, value::cref right)
+    {
+        auto obj = obj_of(left);
+        if (!obj) { return default_action_params(); }
+        auto id = num_of(right, -1);
+        if (id < 0) { return default_action_params(); }
+        auto* action = find_action(*obj, (size_t)id);
+        if (!action) { return default_action_params(); }
+        auto args = action->data_try<d_array>();
+        if (!args) { return default_action_params(); }
+        auto at = [&](size_t i, value def) -> value { return i < args->size() && !args->at(i).empty() ? args->at(i) : def; };
+        std::array<value, 2> texts = { ""s, ""s };
+        for (auto& t : state(rt, *obj).action_window_texts) { if (t.first == (size_t)id) { texts = t.second; } }
+        return std::vector<value>{
+            at(0, ""s),
+            script_text(at(1, ""s)),
+            args->size() > 2 ? args->at(2) : value(),
+            at(3, 1.5f),
+            at(4, true),
+            at(5, true),
+            at(6, ""s),
+            at(7, "true"s),
+            at(8, 50.0f),
+            at(9, false),
+            texts[0],
+            texts[1],
+            at(10, ""s),
+            at(11, ""s)
+        };
+    }
+    value setuseractiontext_object_array(runtime& rt, value::cref left, value::cref right)
+    {
+        auto obj = obj_of(left);
+        if (!obj) { warn_null(rt); return {}; }
+        auto arr = right.data<d_array>();
+        if (arr->size() < 2 || arr->size() > 4)
+        {
+            rt.__logmsg(err::ExpectedArraySizeMissmatch(diag(rt), 2, 4, arr->size()));
+            return {};
+        }
+        if (!arr->at(0).is<t_scalar>())
+        {
+            rt.__logmsg(err::ExpectedArrayTypeMissmatch(diag(rt), 0, t_scalar(), arr->at(0).type()));
+            return {};
+        }
+        for (size_t i = 1; i < arr->size(); ++i)
+        {
+            if (!arr->at(i).is<t_string>() && !arr->at(i).is<t_text>())
+            {
+                rt.__logmsg(err::ExpectedArrayTypeMissmatch(diag(rt), i, std::array<type, 2>{ t_string(), t_text() }, arr->at(i).type()));
+                return {};
+            }
+        }
+        auto id = num_of(arr->at(0), -1);
+        if (id < 0) { return {}; }
+        auto* action = find_action(*obj, (size_t)id);
+        if (!action) { return {}; }
+        // A new array: the stored one is the very array the script passed to
+        // addAction, which must not change under it.
+        auto old_args = action->data_try<d_array>();
+        auto args = old_args ? std::make_shared<d_array>(old_args->value()) : std::make_shared<d_array>();
+        if (args->empty()) { args->push_back(arr->at(1)); }
+        else { (*args)[0] = arr->at(1); }
+        obj->set_action((size_t)id, value(args));
+        std::array<value, 2> texts = { arr->size() > 2 ? arr->at(2) : value(""s), arr->size() > 3 ? arr->at(3) : value(""s) };
+        auto& list = state(rt, *obj).action_window_texts;
+        auto it = std::find_if(list.begin(), list.end(), [&](const auto& t) { return t.first == (size_t)id; });
+        if (it == list.end()) { list.emplace_back((size_t)id, texts); }
+        else { it->second = texts; }
+        return {};
+    }
     value removeallactions_object(runtime& rt, value::cref right)
     {
         auto obj = obj_of(right);
@@ -3412,6 +3517,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("isSimpleObject", t_object(), "Checks if the object was created by createSimpleObject.", issimpleobject_object));
     runtime.register_sqfop(unary("actionIDs", t_object(), "Returns the ids of the actions added with addAction (and not removed), [] for objNull.", actionids_object));
     runtime.register_sqfop(unary("removeAllActions", t_object(), "Removes all actions added with addAction.", removeallactions_object));
+    runtime.register_sqfop(binary(4, "actionParams", t_object(), t_scalar(), "Returns [title, script, arguments, priority, showWindow, hideOnUse, shortcut, condition, radius, unconscious, textWindowBackground, textWindowForeground, selection, memoryPoint] of an action added with addAction (addAction's defaults for the arguments it was not given). objNull or an unknown id give [\"\", \"\", nil, 1.5, true, true, \"\", \"\", 50, false, \"\", \"\", \"\", \"\"].", actionparams_object_scalar));
+    runtime.register_sqfop(binary(4, "setUserActionText", t_object(), t_array(), "[actionId, text, textWindowBackground, textWindowForeground]: changes the title of an action added with addAction (and its window texts); read back by actionParams.", setuseractiontext_object_array));
     runtime.register_sqfop(binary(4, "setOwner", t_object(), t_scalar(), "Transfers ownership to a machine id (>= 2); read back by owner. Returns success.", setowner_object_scalar));
     runtime.register_sqfop(binary(4, "setGroupOwner", t_group(), t_scalar(), "Transfers the group (and its units) to a machine id (>= 2); read back by groupOwner/owner. Returns success.", setgroupowner_group_scalar));
     runtime.register_sqfop(unary("groupOwner", t_group(), "Returns the machine id owning the group (2 unless setGroupOwner changed it).", groupowner_group));

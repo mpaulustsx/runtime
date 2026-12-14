@@ -219,6 +219,8 @@ namespace sqf
             size_t add_action(::sqf::runtime::value action) { auto id = m_next_action_id++; m_actions.push_back({ id, std::move(action) }); return id; }
             void remove_action(size_t id) { auto it = std::find_if(m_actions.begin(), m_actions.end(), [id](const auto& p) { return p.first == id; }); if (it != m_actions.end()) { m_actions.erase(it); } }
             const std::vector<std::pair<size_t, ::sqf::runtime::value>>& actions() const { return m_actions; }
+            /// <summary>Replaces the stored arguments of an existing action (setUserActionText).</summary>
+            bool set_action(size_t id, ::sqf::runtime::value action) { auto it = std::find_if(m_actions.begin(), m_actions.end(), [id](const auto& p) { return p.first == id; }); if (it == m_actions.end()) { return false; } it->second = std::move(action); return true; }
 
             /// <summary>
             /// setUnitTrait/getUnitTrait storage - a handful of named

@@ -18,6 +18,9 @@
 
 #include <tclap/CmdLine.h>
 
+#include <cerrno>
+#include <cstdlib>
+
 #ifdef _WIN32
 #include <windows.h>
 #include <direct.h>
@@ -69,6 +72,11 @@ std::string cli::virtual_path_for(const std::filesystem::path& physical) const
     auto remainder = directory.lexically_relative(*bestPhys);
     auto result = (*bestVirt / remainder).generic_string();
     return result.empty() ? "/" : result;
+}
+
+std::string cli::version_string()
+{
+    return std::string{ VERSION_FULL } + " (" + g_GIT_SHA1 + ")";
 }
 
 void cli::handle_files()
@@ -385,11 +393,60 @@ int cli::cli_from_file(const char* arg0, std::filesystem::path path)
     }
 }
 
-cli::cli() : m_logger(), m_runtime(m_logger, {}), m_cli_file(false), m_parse_only(false), m_good(false), m_automated(false)
+cli::cli() : m_logger(), m_runtime(m_logger, {}), m_cli_file(false), m_parse_only(false), m_good(false), m_automated(false),
+    m_run_depth(0), m_fail_on_error(false), m_report_unimplemented(false)
 {
 }
 
 int cli::run(size_t argc, const char** argv)
+{
+    const bool outermost = m_run_depth == 0;
+    m_run_depth++;
+    int exit_code;
+    try
+    {
+        exit_code = run_impl(argc, argv);
+    }
+    catch (const std::exception& ex)
+    {
+        // Previously only main() caught these (eg. a missing input file);
+        // keep printing to stderr as before, but record it for the report
+        // so the run does not look clean there.
+        std::cerr << ex.what() << std::endl;
+        m_logger.record(sqf::cli::cli_message(loglevel::error, sqf::cli::codes::unhandled_exception, {}, ex.what()));
+        exit_code = -1;
+    }
+    m_run_depth--;
+    return outermost ? finalize(exit_code) : exit_code;
+}
+
+int cli::finalize(int exit_code)
+{
+    // An explicit non-zero exit code (eg. exitcode__ 3) always wins.
+    if (exit_code == 0 && m_fail_on_error && m_logger.has_errors())
+    {
+        exit_code = 1;
+    }
+    if (m_report_unimplemented)
+    {
+        sqf::cli::write_unimplemented_summary(std::cout, m_logger);
+    }
+    if (!m_report_json.empty())
+    {
+        std::string error;
+        if (!sqf::cli::write_json_report(m_report_json, version_string(), exit_code, m_logger, error))
+        {
+            std::cerr << "Failed to write report: " << error << std::endl;
+            if (exit_code == 0)
+            {
+                exit_code = 1;
+            }
+        }
+    }
+    return exit_code;
+}
+
+int cli::run_impl(size_t argc, const char** argv)
 {
     std::string executable_path;
     {
@@ -416,7 +473,7 @@ int cli::run(size_t argc, const char** argv)
         std::cout << "\x1B[95m[CLI-INARG-PRINT]\033[0m" << "    " << std::setw(3) << i << ": `" << argv[i] << "`" << std::endl;
     }
 #endif // DF__CLI_PRINT_INPUT_ARGS
-    TCLAP::CmdLine cmd("Emulates the ArmA-Series SQF environment.", ' ', std::string{ VERSION_FULL } + " (" + g_GIT_SHA1 + ")\n");
+    TCLAP::CmdLine cmd("Emulates the ArmA-Series SQF environment.", ' ', version_string() + "\n");
 
     // Logswitches
     CMDADD(TCLAP::SwitchArg, verboseArg, "V", "verbose", "Enables additional output.", false);
@@ -431,6 +488,13 @@ int cli::run(size_t argc, const char** argv)
     CMDADD(TCLAP::SwitchArg,                noExecutePrintArg,          "",     "no-execute-print",         "Disables the `Executing...` and two horizontal lines hint printing.", false);
     CMDADD(TCLAP::SwitchArg,                noSpawnPlayerArg,           "",     "no-spawn-player",          "Prevents automatic player creation.", false);
     CMDADD(TCLAP::SwitchArg,                noLoadExecDirArg,           "",     "no-load-executable-dir",   "Does not adds the executable path to the virtual file system.", false);
+
+    // Run evaluation (CI)
+    CMDADD(TCLAP::SwitchArg,                failOnErrorArg,             "",     "fail-on-error",            "Exits with code 1 if any message of level error or fatal was logged (preprocessor, parser, runtime, config, uncaught throw) and the exit code would otherwise be 0. A non-zero exit code set via exitcode__ is returned unchanged.", false);
+    CMDADD(TCLAP::ValueArg<std::string>,    reportJsonArg,              "",     "report-json",              "Writes a JSON report of the run (exit code, message counts, errors, warnings, unimplemented commands called) to the provided file at exit. " RELPATHHINT, false, "", "PATH");
+    CMDADD(TCLAP::SwitchArg,                reportUnimplementedArg,     "",     "report-unimplemented",     "Prints a summary of all unimplemented (stub) commands that were called to stdout at exit.", false);
+    CMDADD(TCLAP::SwitchArg,                unimplementedAsErrorArg,    "",     "unimplemented-as-error",   "Counts every call of an unimplemented (stub) command as an error (for --fail-on-error and the report) instead of a warning.", false);
+    CMDADD(TCLAP::MultiArg<std::string>,    suppressWarningArg,         "",     "suppress-warning",         "Drops messages with the provided numeric code (eg. 60091 for 'Assigning nil to variable') from output, counts and report. Only warning, info, verbose and trace messages can be suppressed.", false, "CODE");
 
     // Emulation Configuration
     CMDADD(TCLAP::SwitchArg,                useCfgFunctionsArg,         "",     "use-cfg-functions",        "Adds a script which will load the functions present in CfgFunctions.", false);
@@ -488,6 +552,32 @@ int cli::run(size_t argc, const char** argv)
         return cli_from_file(argv[0], std::filesystem::path(cliFileArg.getValue()));
     }
     m_automated = automatedArg.getValue();
+
+    /* Run evaluation */ {
+        m_fail_on_error = failOnErrorArg.getValue();
+        m_report_json = reportJsonArg.getValue();
+        m_report_unimplemented = reportUnimplementedArg.getValue();
+        m_logger.unimplemented_as_error(unimplementedAsErrorArg.getValue());
+        for (auto& value : suppressWarningArg.getValue())
+        {
+            errno = 0;
+            char* end = nullptr;
+            auto code = std::strtoull(value.c_str(), &end, 10);
+            if (value.empty() || end == nullptr || *end != '\0' || errno != 0 || value.find('-') != std::string::npos)
+            {
+                m_good = false;
+                std::cerr << "Invalid value '" << value << "' for --suppress-warning, expected a numeric message code." << std::endl;
+                continue;
+            }
+            if (sqf::cli::is_error_code(static_cast<size_t>(code)))
+            {
+                m_logger.log(sqf::cli::cli_message(loglevel::warning, sqf::cli::codes::suppress_ignored, {},
+                    "Ignoring '--suppress-warning " + value + "': messages of level error or fatal cannot be suppressed."));
+                continue;
+            }
+            m_logger.suppress(static_cast<size_t>(code));
+        }
+    }
 
     /* Basic setup */ {
         m_runtime.parser_config(std::make_unique<sqf::parser::config::parser>(m_logger));

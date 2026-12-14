@@ -1437,14 +1437,6 @@ namespace
         return std::make_shared<d_array>();
     }
 
-    value backpack_object(runtime& runtime, value::cref right)
-    {
-        // No gear/inventory is simulated in this headless engine - "" (the
-        // real, documented return for an empty slot) is the truthful
-        // answer for every object here, not a placeholder.
-        return std::string("");
-    }
-
     value date_(runtime& runtime)
     {
         // No mission calendar is modeled in this headless engine. A fixed,
@@ -1991,14 +1983,6 @@ void sqf::operators::ops_object(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "getUnitTrait", t_object(), t_string(), "Returns the value of a named unit trait, or nil if it was never set.", getunittrait_object_string));
     runtime.register_sqfop(unary("localize", t_string(), "Returns the localized string of the given stringtable key. No stringtable is loaded in this headless engine, so the key itself is returned.", localize_string));
     runtime.register_sqfop(unary("nearestLocations", t_array(), "Returns a list of locations near the given position of the given type(s). No terrain/location data is loaded in this headless engine, so this always returns an empty array.", nearestlocations_array));
-    runtime.register_sqfop(unary("backpack", t_object(), "Returns the classname of the object's backpack, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));
-    runtime.register_sqfop(unary("goggles", t_object(), "Returns the classname of the unit's goggles, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));
-    runtime.register_sqfop(unary("headgear", t_object(), "Returns the classname of the unit's headgear, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));
-    runtime.register_sqfop(unary("hmd", t_object(), "Returns the classname of the unit's head-mounted display, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));
-    runtime.register_sqfop(unary("primaryWeapon", t_object(), "Returns the classname of the unit's primary weapon, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));
-    runtime.register_sqfop(unary("secondaryWeapon", t_object(), "Returns the classname of the unit's secondary weapon, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));
-    runtime.register_sqfop(unary("uniform", t_object(), "Returns the classname of the unit's uniform, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));
-    runtime.register_sqfop(unary("vest", t_object(), "Returns the classname of the unit's vest, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));
     runtime.register_sqfop(unary("getPosATL", t_object(), "Returns the object position in format PositionATL. No terrain is loaded in this headless engine, so ATL/AGL/ASL all mean the same thing position already returns.", position_object));
     runtime.register_sqfop(nular("date", "Returns the current in-game date as an array [year, month, day, hour, minute]. No mission calendar is modeled in this headless engine, so a fixed date is returned.", date_));
     runtime.register_sqfop(nular("daytime", "Returns the current in-game time of day as a decimal number of hours. No mission calendar is modeled in this headless engine, so a fixed value is returned.", daytime_));

@@ -37,6 +37,8 @@ namespace sqf
             public:
                 virtual ~location_storage() override {}
                 void push_back(std::shared_ptr<location> loc) { m_inner.push_back(std::move(loc)); }
+                std::vector<std::shared_ptr<location>>::iterator begin() { return m_inner.begin(); }
+                std::vector<std::shared_ptr<location>>::iterator end() { return m_inner.end(); }
                 void erase(std::shared_ptr<location> loc)
                 {
                     auto it = std::find(m_inner.begin(), m_inner.end(), loc);
@@ -69,6 +71,7 @@ namespace sqf
             }
 
             std::string_view type() const { return m_type; }
+            void type(std::string val) { m_type = std::move(val); }
 
             ::sqf::runtime::vec3 position() const { return m_position; }
             void position(::sqf::runtime::vec3 vec) { m_position = vec; }

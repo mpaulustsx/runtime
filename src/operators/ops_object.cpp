@@ -1,4 +1,5 @@
 #include "ops_object.h"
+#include "ops_world.h"
 #include "../runtime/value.h"
 #include "../runtime/logging.h"
 #include "../runtime/runtime.h"
@@ -592,8 +593,8 @@ namespace
         for (size_t i = 0; i < filterarr->size(); i++)
         {
             if (!filterarr->at(i).is< t_string>())
-                runtime.__logmsg(err::ExpectedSubArrayTypeMissmatch(runtime.context_active().current_frame().diag_info_from_position(), std::array<size_t, 2> { 1, i }, t_string(), filterarr->at(i).type()));
             {
+                runtime.__logmsg(err::ExpectedSubArrayTypeMissmatch(runtime.context_active().current_frame().diag_info_from_position(), std::array<size_t, 2> { 1, i }, t_string(), filterarr->at(i).type()));
                 return {};
             }
         }
@@ -621,19 +622,9 @@ namespace
             {
                 if (object->distance2d(position2d) > radius) continue;
 
-                bool match = filterarr->empty() || !runtime.configuration().enable_classname_check;
-                if (!match)
-                {
-                    auto cfgObject = object->config().navigate(runtime.confighost());
-
-                    if (!cfgObject.empty())
-                    {
-                        auto found = std::find_if(filterarr->begin(), filterarr->end(), [&cfgObject](value::cref value) {
-                            return cfgObject.has_inherited_with_name(value.data<d_string, std::string>());
-                        });
-                        match = found != filterarr->end();
-                    }
-                }
+                bool match = filterarr->empty() || std::any_of(filterarr->begin(), filterarr->end(), [&runtime, &object](value::cref value) {
+                    return sqf::operators::world::is_kind_of(runtime, *object, value.data<d_string, std::string>());
+                });
                 if (match)
                 {
                     outputarr->push_back(value(std::make_shared<d_object>(object)));
@@ -647,18 +638,9 @@ namespace
             {
                 if (object->distance3d(position) > radius) continue;
                 
-                bool match = filterarr->empty() || !runtime.configuration().enable_classname_check;
-                if (!match)
-                {
-                    auto cfgObject = object->config().navigate(runtime.confighost());
-                    if (!cfgObject.empty())
-                    {
-                        auto found = std::find_if(filterarr->begin(), filterarr->end(), [&cfgObject](value::cref value) {
-                            return cfgObject.has_inherited_with_name(value.data<d_string, std::string>());
-                            });
-                        match = found != filterarr->end();
-                    }
-                }
+                bool match = filterarr->empty() || std::any_of(filterarr->begin(), filterarr->end(), [&runtime, &object](value::cref value) {
+                    return sqf::operators::world::is_kind_of(runtime, *object, value.data<d_string, std::string>());
+                });
                 if (match)
                 {
                     outputarr->push_back(value(std::make_shared<d_object>(object)));
@@ -1104,6 +1086,7 @@ namespace
             return {};
         }
         obj->value()->direction(right.data<d_scalar, float>());
+        sqf::operators::world::reset_orientation(runtime, *obj->value());
         return {};
     }
 
@@ -1412,27 +1395,6 @@ namespace
         return right.data<d_string, std::string>();
     }
 
-    value nearestlocations_array(runtime& runtime, value::cref right)
-    {
-        // No terrain/location data is loaded in this headless engine (see
-        // nearRoads above for the same situation) - an empty result is the
-        // truthful answer, not a placeholder.
-        return std::make_shared<d_array>();
-    }
-
-    value date_(runtime& runtime)
-    {
-        // No mission calendar is modeled in this headless engine. A fixed,
-        // deterministic value beats nil - scripted code that just wants a
-        // real 5-element date array to read fields off of gets one.
-        return std::make_shared<d_array>(std::vector<value>{ 2024.0f, 1.0f, 1.0f, 12.0f, 0.0f });
-    }
-
-    value daytime_(runtime& runtime)
-    {
-        return 12.0f;
-    }
-
     value publicvariable_string(runtime& runtime, value::cref right)
     {
         // No network in this single-process VM - there's nothing to
@@ -1445,42 +1407,67 @@ namespace
     // inArea - unlike nearRoads/nearestLocations above, this is real,
     // computable geometry, not a "nothing is modeled" stub: every call site
     // in Vindicta uses the array-shape form (center, a, b, angle,
-    // isRectangle[, height]), never a marker name, so only that form needs
-    // support. Height (the array's optional 6th element) is always -1
-    // (infinite) at every call site, and inArea is a ground/screen-plane
-    // (2D) test in real Arma regardless, so Z is never consulted here.
-    bool inarea_check(runtime& runtime, float px, float py, value::cref right)
+    // isRectangle[, c]), never a marker name, so only that form needs
+    // support. angle and isRectangle are optional (0 / false, since Arma
+    // 2.20) and center may also be an object. The area is 2D unless c (the
+    // z half-axis, default -1) is >= 0; the world is flat, so AGL == ASL.
+    bool inarea_check(runtime& runtime, ::sqf::runtime::vec3 p, value::cref right)
     {
         auto shape = right.data<d_array>();
-        if (shape->size() < 5)
+        if (shape->size() < 3)
         {
-            runtime.__logmsg(err::ExpectedMinimumArraySizeMissmatchWeak(runtime.context_active().current_frame().diag_info_from_position(), 5, shape->size()));
+            runtime.__logmsg(err::ExpectedMinimumArraySizeMissmatchWeak(runtime.context_active().current_frame().diag_info_from_position(), 3, shape->size()));
             return false;
         }
-        if (!shape->at(0).is<t_array>())
+        ::sqf::runtime::vec3 center{};
+        if (shape->at(0).is<t_object>())
+        {
+            auto obj = shape->at(0).data<d_object>();
+            if (obj->is_null())
+            {
+                return false;
+            }
+            center = obj->value()->position();
+        }
+        else if (shape->at(0).is<t_array>())
+        {
+            auto arr = shape->at(0).data<d_array>();
+            if (!arr->check_type(runtime, t_scalar(), 2, 3))
+            {
+                return false;
+            }
+            center = *arr;
+        }
+        else
         {
             return false;
         }
-        auto center = shape->at(0).data<d_array>();
-        if (center->size() < 2)
+        for (size_t i = 1; i < std::min<size_t>(shape->size(), 6); i++)
         {
-            return false;
+            if (!shape->at(i).is(i == 4 ? sqf::runtime::type(t_boolean()) : sqf::runtime::type(t_scalar())))
+            {
+                runtime.__logmsg(err::ExpectedArrayTypeMissmatch(runtime.context_active().current_frame().diag_info_from_position(), i, i == 4 ? sqf::runtime::type(t_boolean()) : sqf::runtime::type(t_scalar()), shape->at(i).type()));
+                return false;
+            }
         }
-        auto cx = center->at(0).data<d_scalar, float>();
-        auto cy = center->at(1).data<d_scalar, float>();
         auto a = shape->at(1).data<d_scalar, float>();
         auto b = shape->at(2).data<d_scalar, float>();
-        auto angledeg = shape->at(3).data<d_scalar, float>();
-        auto isrect = shape->at(4).data<d_boolean, bool>();
+        auto angledeg = shape->size() > 3 ? shape->at(3).data<d_scalar, float>() : 0.0f;
+        auto isrect = shape->size() > 4 ? shape->at(4).data<d_boolean, bool>() : false;
+        auto height = shape->size() > 5 ? shape->at(5).data<d_scalar, float>() : -1.0f;
         if (a <= 0.0f || b <= 0.0f)
+        {
+            return false;
+        }
+        if (height >= 0.0f && std::abs(p.z - center.z) > height)
         {
             return false;
         }
         // Rotate the world-space delta into the shape's own (unrotated)
         // frame - inverse of the clockwise-from-north rotation Arma uses
         // for marker/trigger/area angles.
-        float dx = px - cx;
-        float dy = py - cy;
+        float dx = p.x - center.x;
+        float dy = p.y - center.y;
         float rad = angledeg * 3.14159265358979323846f / 180.0f;
         float c = std::cos(rad);
         float s = std::sin(rad);
@@ -1498,11 +1485,11 @@ namespace
     value inarea_array_array(runtime& runtime, value::cref left, value::cref right)
     {
         auto pos = left.data<d_array>();
-        if (pos->size() < 2)
+        if (!pos->check_type(runtime, t_scalar(), 2, 3))
         {
             return false;
         }
-        return inarea_check(runtime, pos->at(0).data<d_scalar, float>(), pos->at(1).data<d_scalar, float>(), right);
+        return inarea_check(runtime, *pos, right);
     }
 
     value inarea_object_array(runtime& runtime, value::cref left, value::cref right)
@@ -1512,8 +1499,7 @@ namespace
         {
             return false;
         }
-        auto pos = obj->value()->position();
-        return inarea_check(runtime, pos.x, pos.y, right);
+        return inarea_check(runtime, obj->value()->position(), right);
     }
 
     // = = = = = = = = Third batch, graduated from ops_dummy_*.cpp = = = = = = = =
@@ -1645,6 +1631,8 @@ namespace
         auto outer = std::make_shared<d_array>();
         outer->push_back(value(minarr));
         outer->push_back(value(maxarr));
+        // Arma's third element: the diameter of the bounding sphere.
+        outer->push_back(std::sqrt((max.x - min.x) * (max.x - min.x) + (max.y - min.y) * (max.y - min.y) + (max.z - min.z) * (max.z - min.z)));
         return value(outer);
     }
     value boundingboxreal_object(runtime& runtime, value::cref right)
@@ -1716,6 +1704,13 @@ namespace
     value nearestobject_array(runtime& runtime, value::cref right)
     {
         auto arr = right.data<d_array>();
+        // nearestObject position: the nearest object of any type.
+        if (arr->size() >= 2 && arr->size() <= 3 && arr->at(0).is<t_scalar>() && arr->at(1).is<t_scalar>())
+        {
+            ::sqf::runtime::vec3 pos = *arr;
+            auto pos3d = std::make_shared<d_array>(std::vector<value>{ pos.x, pos.y, pos.z });
+            return nearestobject_query(runtime, value(pos3d), "");
+        }
         if (arr->size() < 2 || !arr->at(1).is<t_string>())
         {
             runtime.__logmsg(err::ExpectedArraySizeMissmatch(runtime.context_active().current_frame().diag_info_from_position(), 2, arr->size()));
@@ -1965,13 +1960,10 @@ void sqf::operators::ops_object(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "setUnitTrait", t_object(), t_array(), "Sets a named unit trait to a given value. First element is expected to be the trait name as string, second element the value.", setunittrait_object_array));
     runtime.register_sqfop(binary(4, "getUnitTrait", t_object(), t_string(), "Returns the value of a named unit trait, or nil if it was never set.", getunittrait_object_string));
     runtime.register_sqfop(unary("localize", t_string(), "Returns the localized string of the given stringtable key. No stringtable is loaded in this headless engine, so the key itself is returned.", localize_string));
-    runtime.register_sqfop(unary("nearestLocations", t_array(), "Returns a list of locations near the given position of the given type(s). No terrain/location data is loaded in this headless engine, so this always returns an empty array.", nearestlocations_array));
     runtime.register_sqfop(unary("getPosATL", t_object(), "Returns the object position in format PositionATL. No terrain is loaded in this headless engine, so ATL/AGL/ASL all mean the same thing position already returns.", position_object));
-    runtime.register_sqfop(nular("date", "Returns the current in-game date as an array [year, month, day, hour, minute]. No mission calendar is modeled in this headless engine, so a fixed date is returned.", date_));
-    runtime.register_sqfop(nular("daytime", "Returns the current in-game time of day as a decimal number of hours. No mission calendar is modeled in this headless engine, so a fixed value is returned.", daytime_));
     runtime.register_sqfop(unary("publicVariable", t_string(), "Broadcasts a variable to all machines. No network exists in this single-process VM, so this is a no-op.", publicvariable_string));
-    runtime.register_sqfop(binary(4, "inArea", t_array(), t_array(), "Checks whether a position is inside the given area (array-shape form: [center, a, b, angle, isRectangle]).", inarea_array_array));
-    runtime.register_sqfop(binary(4, "inArea", t_object(), t_array(), "Checks whether an object's position is inside the given area (array-shape form: [center, a, b, angle, isRectangle]).", inarea_object_array));
+    runtime.register_sqfop(binary(4, "inArea", t_array(), t_array(), "Checks whether a position is inside the given area (array-shape form: [center, a, b, angle, isRectangle, c]; angle, isRectangle and the z half-axis c are optional, c < 0 checks in 2D).", inarea_array_array));
+    runtime.register_sqfop(binary(4, "inArea", t_object(), t_array(), "Checks whether an object's position is inside the given area (array-shape form: [center, a, b, angle, isRectangle, c]; angle, isRectangle and the z half-axis c are optional, c < 0 checks in 2D).", inarea_object_array));
 
     // Third batch, graduated from ops_dummy_*.cpp - see the function definitions above.
     runtime.register_sqfop(unary("getDir", t_object(), "Returns direction (facing) of the object in degrees (0-360, clockwise from north).", getdir_object));
@@ -1982,10 +1974,10 @@ void sqf::operators::ops_object(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "getDir", t_array(), t_array(), "Returns the bearing (in degrees, 0-360) from the first position to the second.", getdir_array_array));
     runtime.register_sqfop(binary(4, "attachTo", t_object(), t_array(), "Attaches the object to another object, [parent, offset]. No physics simulates the attachment actually following its parent in this headless engine - this just records the relationship.", attachto_object_array));
     runtime.register_sqfop(unary("attachedTo", t_object(), "Returns the object this object is attached to via attachTo, or objNull if not attached.", attachedto_object));
-    runtime.register_sqfop(unary("boundingBoxReal", t_object(), "Returns the bounding box of the object in model space, [[minX,minY,minZ],[maxX,maxY,maxZ]]. No 3D models are loaded in this headless engine, so this is a fixed approximation (see the function definition above).", boundingboxreal_object));
+    runtime.register_sqfop(unary("boundingBoxReal", t_object(), "Returns the bounding box of the object in model space, [[minX,minY,minZ],[maxX,maxY,maxZ],boundingSphereDiameter]. No 3D models are loaded in this headless engine, so this is a fixed approximation (see the function definition above).", boundingboxreal_object));
     runtime.register_sqfop(binary(4, "boundingBoxReal", t_object(), t_any(), "Same as the unary form above - see its comment for why the (undocumented) second argument is ignored.", boundingboxreal_object_any));
     runtime.register_sqfop(unary("boundingCenter", t_object(), "Returns the geometric center of the object's bounding box, relative to the object. No 3D models are loaded in this headless engine, so this is a fixed approximation matching boundingBoxReal.", boundingcenter_object));
-    runtime.register_sqfop(unary("nearestObject", t_array(), "Returns the object nearest to the given position or object of the given type, [posOrObject, type]. objNull if none found.", nearestobject_array));
+    runtime.register_sqfop(unary("nearestObject", t_array(), "Returns the object nearest to the given position or object of the given type, [posOrObject, type], or the nearest object of any type to a plain position. objNull if none found.", nearestobject_array));
     runtime.register_sqfop(binary(4, "nearestObject", t_array(), t_string(), "Returns the object nearest to the given position of the given type. objNull if none found.", nearestobject_array_string));
     runtime.register_sqfop(binary(4, "nearestObject", t_object(), t_string(), "Returns the object nearest to the given object of the given type. objNull if none found.", nearestobject_object_string));
     runtime.register_sqfop(unary("createLocation", t_array(), "Creates a location, [type, position, a, b]. No real terrain/location database is loaded in this headless engine - see d_location.h for the minimal state this tracks.", createlocation_array));

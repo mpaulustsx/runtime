@@ -177,7 +177,8 @@ namespace
         auto arr = std::vector<value>(r.size());
         for (size_t i = 0; i < r.size(); i++)
         {
-            arr[i] = static_cast<int>(r[i]);
+            // Byte values 0-255 (never negative), the inverse of toString.
+            arr[i] = static_cast<int>(static_cast<unsigned char>(r[i]));
         }
         return value(arr);
     }

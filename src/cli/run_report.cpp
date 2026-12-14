@@ -95,6 +95,12 @@ std::string sqf::cli::cli_message::formatMessage() const
     return m_location.format() + m_text;
 }
 
+size_t sqf::cli::compile_check_summary::failed() const
+{
+    return static_cast<size_t>(std::count_if(results.begin(), results.end(),
+        [](const compile_check_result& result) { return !result.ok; }));
+}
+
 void sqf::cli::report_logger::process(const LogMessageBase& message, bool print)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -158,6 +164,11 @@ void sqf::cli::report_logger::process(const LogMessageBase& message, bool print)
 
     if (level <= loglevel::error)
     {
+        if (m_capturing)
+        {
+            if (m_captured.size() < max_listed_entries) { m_captured.push_back(entry); }
+            else { m_captured_truncated = true; }
+        }
         if (m_errors.size() < max_listed_entries) { m_errors.push_back(std::move(entry)); }
         else { m_errors_truncated = true; }
     }
@@ -222,6 +233,23 @@ std::vector<sqf::cli::unimplemented_entry> sqf::cli::report_logger::unimplemente
         return l.command < r.command;
     });
     return result;
+}
+
+void sqf::cli::report_logger::begin_capture()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_capturing = true;
+    m_captured.clear();
+    m_captured_truncated = false;
+}
+
+std::vector<sqf::cli::report_entry> sqf::cli::report_logger::end_capture(bool& truncated)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_capturing = false;
+    truncated = m_captured_truncated;
+    m_captured_truncated = false;
+    return std::move(m_captured);
 }
 
 std::string sqf::cli::json_quote(std::string_view text)
@@ -367,6 +395,7 @@ bool sqf::cli::write_json_report(
     std::string_view version,
     int exit_code,
     const report_logger& logger,
+    const compile_check_summary* compile_check,
     std::string& error)
 {
     std::filesystem::path target(path);
@@ -428,6 +457,38 @@ bool sqf::cli::write_json_report(
         out << "  ]";
     }
 
+    if (compile_check != nullptr)
+    {
+        out << ",\n";
+        out << "  \"compileCheck\": {\n";
+        out << "    \"files\": " << compile_check->results.size() << ",\n";
+        out << "    \"failed\": " << compile_check->failed() << ",\n";
+        out << "    \"excluded\": " << compile_check->excluded << ",\n";
+        out << "    \"results\": ";
+        if (compile_check->results.empty())
+        {
+            out << "[]\n";
+        }
+        else
+        {
+            out << "[\n";
+            for (size_t i = 0; i < compile_check->results.size(); i++)
+            {
+                auto& result = compile_check->results[i];
+                out << "      {\"file\": " << json_quote(result.file)
+                    << ", \"ok\": " << (result.ok ? "true" : "false");
+                if (result.errors_truncated)
+                {
+                    out << ", \"errorsTruncated\": true";
+                }
+                out << ", \"errors\": ";
+                write_entries(out, result.errors, "      ");
+                out << "}" << (i + 1 < compile_check->results.size() ? ",\n" : "\n");
+            }
+            out << "    ]\n";
+        }
+        out << "  }";
+    }
     out << "\n}\n";
 
     // Binary mode: the report is UTF-8 with "\n" line endings everywhere.

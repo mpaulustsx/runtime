@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <functional>
 #include <utility>
+#include <optional>
 
 namespace TCLAP
 {
@@ -29,6 +30,7 @@ class cli
     bool m_fail_on_error;
     bool m_report_unimplemented;
     std::string m_report_json;
+    std::optional<sqf::cli::compile_check_summary> m_compile_check;
     std::unordered_map<std::string, std::vector<std::function<std::pair<std::filesystem::path, std::string>()>>> m_files;
     // physical -> virtual, as given to -v. Kept around so a top-level
     // -i/--input-sqf file can be told which virtual directory it lives in,
@@ -37,11 +39,16 @@ class cli
     // against and always fail.
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> m_virtual_mappings;
     std::string virtual_path_for(const std::filesystem::path& physical) const;
+    // Virtual path of the file itself (not its directory), the form a file
+    // loaded through preprocessFileLineNumbers carries at runtime.
+    std::string virtual_file_path_for(const std::filesystem::path& physical) const;
 
     void handle_files();
     void mount_filesystem(const std::vector<std::string>& mappings);
     int cli_from_file(const char* arg0, std::filesystem::path path);
     int run_impl(size_t argc, const char** argv);
+    void compile_check(const std::vector<std::string>& inputs, const std::vector<std::string>& excludes);
+    sqf::cli::compile_check_result compile_check_file(const std::filesystem::path& path);
     int finalize(int exit_code);
 public:
     cli();

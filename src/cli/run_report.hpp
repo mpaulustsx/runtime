@@ -23,6 +23,8 @@ namespace sqf::cli
     {
         // warning: a --suppress-warning value named an error/fatal code.
         constexpr size_t suppress_ignored = 90001;
+        // error: a --compile-check input does not exist or cannot be read.
+        constexpr size_t input_error = 90002;
         // error: the run was aborted by an exception (eg. missing input file).
         constexpr size_t unhandled_exception = 90003;
     }
@@ -68,6 +70,22 @@ namespace sqf::cli
         size_t column = 0;
     };
 
+    struct compile_check_result
+    {
+        std::string file;
+        bool ok = true;
+        std::vector<report_entry> errors;
+        bool errors_truncated = false;
+    };
+
+    struct compile_check_summary
+    {
+        std::vector<compile_check_result> results;
+        size_t excluded = 0;
+
+        [[nodiscard]] size_t failed() const;
+    };
+
     // Prints messages exactly like StdOutLogger and records them for the
     // report. Thread-safe, as the interactive mode logs from a VM thread.
     class report_logger : public Logger
@@ -86,6 +104,10 @@ namespace sqf::cli
         bool m_errors_truncated = false;
         bool m_warnings_truncated = false;
         std::map<std::string, unimplemented_entry> m_unimplemented;
+
+        bool m_capturing = false;
+        std::vector<report_entry> m_captured;
+        bool m_captured_truncated = false;
 
         void process(const LogMessageBase& message, bool print);
 
@@ -109,6 +131,10 @@ namespace sqf::cli
         [[nodiscard]] std::vector<report_entry> warnings(bool& truncated) const;
         // Sorted by count descending, then command name.
         [[nodiscard]] std::vector<unimplemented_entry> unimplemented() const;
+
+        // Collects every error/fatal message logged until end_capture().
+        void begin_capture();
+        std::vector<report_entry> end_capture(bool& truncated);
     };
 
     // JSON string literal (including the quotes). Escapes quotes,
@@ -125,12 +151,13 @@ namespace sqf::cli
     // "Unimplemented commands called: N distinct, M calls" + one line each.
     void write_unimplemented_summary(std::ostream& out, const report_logger& logger);
 
-    // Writes the --report-json file.
+    // Writes the --report-json file. compile_check may be null.
     // Returns false (and fills error) if the file could not be written.
     bool write_json_report(
         const std::string& path,
         std::string_view version,
         int exit_code,
         const report_logger& logger,
+        const compile_check_summary* compile_check,
         std::string& error);
 }

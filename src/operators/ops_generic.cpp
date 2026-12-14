@@ -111,6 +111,8 @@ namespace
     {
         class behavior_count_exit : public frame::behavior
         {
+        public:
+            loop_kind loop() const override { return loop_kind::predicate; }
         private:
             std::shared_ptr<d_array> m_array;
             size_t m_index;
@@ -380,6 +382,8 @@ namespace
         class behavior_while_exit :
                 public frame::behavior
         {
+        public:
+            loop_kind loop() const override { return loop_kind::loop; }
         private:
             enum class mode
             {
@@ -525,6 +529,8 @@ namespace
     {
         class behavior_for_exit : public frame::behavior
         {
+        public:
+            loop_kind loop() const override { return loop_kind::loop; }
         private:
             d_for m_for;
             float m_value;
@@ -589,6 +595,8 @@ namespace
     {
         class behavior_foreach_exit : public frame::behavior
         {
+        public:
+            loop_kind loop() const override { return loop_kind::loop; }
         private:
             std::shared_ptr<d_array> m_array;
             size_t m_index;
@@ -733,6 +741,8 @@ namespace
     {
         class behavior_select_exit : public frame::behavior
         {
+        public:
+            loop_kind loop() const override { return loop_kind::predicate; }
         private:
             std::shared_ptr<d_array> m_array;
             std::vector<value> m_out;
@@ -944,6 +954,8 @@ namespace
     {
         class behavior_findif_exit : public frame::behavior
         {
+        public:
+            loop_kind loop() const override { return loop_kind::predicate; }
         private:
             std::shared_ptr<d_array> m_array;
             size_t m_index;
@@ -1015,6 +1027,8 @@ namespace
     {
         class behavior_foreachreversed_exit : public frame::behavior
         {
+        public:
+            loop_kind loop() const override { return loop_kind::loop; }
         private:
             std::shared_ptr<d_array> m_array;
             size_t m_index;
@@ -1236,6 +1250,8 @@ namespace
     {
         class behavior_apply_exit : public frame::behavior
         {
+        public:
+            loop_kind loop() const override { return loop_kind::loop; }
         private:
             std::shared_ptr<d_array> m_array;
             std::vector<value> m_out;
@@ -2086,7 +2102,12 @@ namespace
     value scopename_string(runtime& runtime, value::cref right)
     {
         auto str = right.data<d_string, std::string>();
-        if (runtime.context_active().current_frame().scope_name().empty())
+        // A loop body reuses its frame for every iteration (only the
+        // variables are cleared), so a scopeName inside a loop body runs
+        // again on the same frame - each iteration is a fresh scope in Arma,
+        // so re-applying the same name is not an error.
+        if (runtime.context_active().current_frame().scope_name().empty() ||
+            runtime.context_active().current_frame().scope_name() == str)
         {
             runtime.context_active().current_frame().scope_name(str);
         }

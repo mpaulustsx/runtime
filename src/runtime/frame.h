@@ -53,6 +53,14 @@ namespace sqf::runtime
             virtual std::shared_ptr<behavior> get_behavior() { return {}; };
             virtual sqf::runtime::instruction_set get_instruction_set(sqf::runtime::frame& frame) { return {}; };
             virtual result enact(sqf::runtime::runtime& runtime, sqf::runtime::frame& frame) = 0;
+            /// <summary>
+            /// What kind of loop body (if any) this exit behavior drives, so
+            /// `continue`/`continueWith` can find the innermost loop frame.
+            /// predicate loops (count, select, findIf) consume a boolean per
+            /// iteration, so a plain `continue` hands them false.
+            /// </summary>
+            enum class loop_kind { none, loop, predicate };
+            virtual loop_kind loop() const { return loop_kind::none; }
             behavior() = default;
         };
         enum class result
@@ -135,6 +143,7 @@ namespace sqf::runtime
         size_t value_stack_pos() const { return m_value_stack_pos; }
         void value_stack_pos(size_t val) { m_value_stack_pos = val; }
         bool can_recover_runtime_error() { return m_error_behavior != nullptr; }
+        std::shared_ptr<behavior> exit_behavior() const { return m_exit_behavior; }
         result recover_runtime_error(runtime& runtime)
         {
             start:

@@ -1,4 +1,5 @@
 #include "ops_object.h"
+#include "ops_world.h"
 #include "../runtime/value.h"
 #include "../runtime/logging.h"
 #include "../runtime/runtime.h"
@@ -1123,6 +1124,7 @@ namespace
             return {};
         }
         obj->value()->direction(right.data<d_scalar, float>());
+        sqf::operators::world::reset_orientation(runtime, *obj->value());
         return {};
     }
 
@@ -1427,14 +1429,6 @@ namespace
         // nil, which is what code doing e.g. `format [localize "STR_X", ...]`
         // actually depends on to not fail its own type check.
         return right.data<d_string, std::string>();
-    }
-
-    value nearestlocations_array(runtime& runtime, value::cref right)
-    {
-        // No terrain/location data is loaded in this headless engine (see
-        // nearRoads above for the same situation) - an empty result is the
-        // truthful answer, not a placeholder.
-        return std::make_shared<d_array>();
     }
 
     value backpack_object(runtime& runtime, value::cref right)
@@ -1990,7 +1984,6 @@ void sqf::operators::ops_object(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "setUnitTrait", t_object(), t_array(), "Sets a named unit trait to a given value. First element is expected to be the trait name as string, second element the value.", setunittrait_object_array));
     runtime.register_sqfop(binary(4, "getUnitTrait", t_object(), t_string(), "Returns the value of a named unit trait, or nil if it was never set.", getunittrait_object_string));
     runtime.register_sqfop(unary("localize", t_string(), "Returns the localized string of the given stringtable key. No stringtable is loaded in this headless engine, so the key itself is returned.", localize_string));
-    runtime.register_sqfop(unary("nearestLocations", t_array(), "Returns a list of locations near the given position of the given type(s). No terrain/location data is loaded in this headless engine, so this always returns an empty array.", nearestlocations_array));
     runtime.register_sqfop(unary("backpack", t_object(), "Returns the classname of the object's backpack, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));
     runtime.register_sqfop(unary("goggles", t_object(), "Returns the classname of the unit's goggles, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));
     runtime.register_sqfop(unary("headgear", t_object(), "Returns the classname of the unit's headgear, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));

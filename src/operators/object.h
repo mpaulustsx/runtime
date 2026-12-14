@@ -172,7 +172,9 @@ namespace sqf
             std::shared_ptr<d_object> commander() const { return m_commander; }
             void commander(std::shared_ptr<d_object> val);
 
-            soldiers_ soldiers() { return m_soldiers; }
+            // By reference: a by-value copy here made push_back/erase act on a
+            // temporary and begin()/end() of two calls compare unrelated vectors.
+            soldiers_& soldiers() { return m_soldiers; }
             const configuration_ configuration() const { return m_configuration; }
 
             float direction() const { return m_direction; }

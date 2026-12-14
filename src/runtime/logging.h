@@ -36,10 +36,12 @@ public:
                                                                                                length(length) {}
 
     std::string path;
-    size_t line;
-    size_t col;
-    size_t offset;
-    size_t length;
+    // Zero-initialised so a message logged without any location (default
+    // constructed LogLocationInfo) reports line/column 0 instead of garbage.
+    size_t line = 0;
+    size_t col = 0;
+    size_t offset = 0;
+    size_t length = 0;
 
     [[nodiscard]] std::string format() const;
 };
@@ -2104,6 +2106,11 @@ namespace logmessage {
                     RuntimeBase(level, errorCode, std::move(loc)),
                     m_source(source),
                     m_message(message) {}
+
+            // Stub commands log source "NOT IMPLEMENTED" with the command
+            // name as message; loggers use these to aggregate such calls.
+            [[nodiscard]] const std::string& source() const { return m_source; }
+            [[nodiscard]] const std::string& message() const { return m_message; }
 
             [[nodiscard]] std::string formatMessage() const override;
         };

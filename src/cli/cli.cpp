@@ -1,6 +1,7 @@
 #include "cli.hpp"
 #include "main.h"
 #include "interactive_helper.h"
+#include "compile_check.hpp"
 #include "../runtime/git_sha1.h"
 #include "../operators/ops.h"
 #include "../operators/object.h"
@@ -17,6 +18,9 @@
 #endif
 
 #include <tclap/CmdLine.h>
+
+#include <cerrno>
+#include <cstdlib>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -69,6 +73,22 @@ std::string cli::virtual_path_for(const std::filesystem::path& physical) const
     auto remainder = directory.lexically_relative(*bestPhys);
     auto result = (*bestVirt / remainder).generic_string();
     return result.empty() ? "/" : result;
+}
+
+std::string cli::virtual_file_path_for(const std::filesystem::path& physical) const
+{
+    auto directory = virtual_path_for(physical);
+    auto filename = std::filesystem::absolute(physical).lexically_normal().filename().string();
+    if (directory.empty() || directory.back() != '/')
+    {
+        directory.push_back('/');
+    }
+    return directory + filename;
+}
+
+std::string cli::version_string()
+{
+    return std::string{ VERSION_FULL } + " (" + g_GIT_SHA1 + ")";
 }
 
 void cli::handle_files()
@@ -125,8 +145,8 @@ void cli::handle_files()
                     if (verbose()) { std::cout << "Parsing file '" << path << "'" << std::endl; }
                     if (m_parse_only)
                     {
-                        auto success = !m_runtime.parser_config().check_syntax(*ppedStr, info);
-                        m_good = m_good && !success;
+                        auto success = m_runtime.parser_config().check_syntax(*ppedStr, info);
+                        m_good = m_good && success;
                     }
                     else
                     {
@@ -156,7 +176,7 @@ void cli::handle_files()
                     if (m_parse_only)
                     {
                         auto success = sqc_parser.check_syntax(m_runtime, *ppedStr, { path.string(), {} });
-                        m_good = m_good && !success;
+                        m_good = m_good && success;
                     }
                     else
                     {
@@ -192,7 +212,7 @@ void cli::handle_files()
                     if (m_parse_only)
                     {
                         auto success = m_runtime.parser_sqf().check_syntax(m_runtime, *ppedStr, { path.string(), {} });
-                        m_good = m_good && !success;
+                        m_good = m_good && success;
                     }
                     else
                     {
@@ -237,7 +257,7 @@ void cli::handle_files()
                     if (m_parse_only)
                     {
                         auto success = sqc_parser.check_syntax(m_runtime, *ppedStr, { path.string(), {} });
-                        m_good = m_good && !success;
+                        m_good = m_good && success;
                     }
                     else
                     {
@@ -385,11 +405,158 @@ int cli::cli_from_file(const char* arg0, std::filesystem::path path)
     }
 }
 
-cli::cli() : m_logger(), m_runtime(m_logger, {}), m_cli_file(false), m_parse_only(false), m_good(false), m_automated(false)
+cli::cli() : m_logger(), m_runtime(m_logger, {}), m_cli_file(false), m_parse_only(false), m_good(false), m_automated(false),
+    m_run_depth(0), m_fail_on_error(false), m_report_unimplemented(false)
 {
 }
 
 int cli::run(size_t argc, const char** argv)
+{
+    const bool outermost = m_run_depth == 0;
+    m_run_depth++;
+    int exit_code;
+    try
+    {
+        exit_code = run_impl(argc, argv);
+    }
+    catch (const std::exception& ex)
+    {
+        // Previously only main() caught these (eg. a missing input file);
+        // keep printing to stderr as before, but record it for the report
+        // so the run does not look clean there.
+        std::cerr << ex.what() << std::endl;
+        m_logger.record(sqf::cli::cli_message(loglevel::error, sqf::cli::codes::unhandled_exception, {}, ex.what()));
+        exit_code = -1;
+    }
+    m_run_depth--;
+    return outermost ? finalize(exit_code) : exit_code;
+}
+
+int cli::finalize(int exit_code)
+{
+    // A failed compile check fails the run, with or without --fail-on-error.
+    if (exit_code == 0 && m_compile_check.has_value() && m_compile_check->failed() > 0)
+    {
+        exit_code = 1;
+    }
+    // An explicit non-zero exit code (eg. exitcode__ 3) always wins.
+    if (exit_code == 0 && m_fail_on_error && m_logger.has_errors())
+    {
+        exit_code = 1;
+    }
+    if (m_report_unimplemented)
+    {
+        sqf::cli::write_unimplemented_summary(std::cout, m_logger);
+    }
+    if (!m_report_json.empty())
+    {
+        std::string error;
+        if (!sqf::cli::write_json_report(m_report_json, version_string(), exit_code, m_logger,
+            m_compile_check.has_value() ? &*m_compile_check : nullptr, error))
+        {
+            std::cerr << "Failed to write report: " << error << std::endl;
+            if (exit_code == 0)
+            {
+                exit_code = 1;
+            }
+        }
+    }
+    return exit_code;
+}
+
+sqf::cli::compile_check_result cli::compile_check_file(const std::filesystem::path& path)
+{
+    sqf::cli::compile_check_result result;
+    m_logger.begin_capture();
+    try
+    {
+        result.file = path.string();
+        if (verbose()) { std::cout << "Compile checking file '" << path << "'" << std::endl; }
+        auto contents = sqf::runtime::fileio::read_file_from_disk(path.string());
+        if (!contents.has_value())
+        {
+            m_logger.log(sqf::cli::cli_message(loglevel::error, sqf::cli::codes::input_error,
+                LogLocationInfo(path.string(), 0, 0), "Failed to read file."));
+            result.ok = false;
+        }
+        else
+        {
+            // Carry the file's own virtual path, exactly what a file loaded
+            // via preprocessFileLineNumbers carries at runtime, so relative
+            // and virtual #includes resolve the same way they do there.
+            sqf::runtime::fileio::pathinfo info{ path.string(), virtual_file_path_for(path) };
+            // The preprocessor starts every file from its base macros (the
+            // built-ins plus -D defines): defines of a file never leak into
+            // the next one, each file is checked as if compiled on its own.
+            auto preprocessed = m_runtime.parser_preprocessor().preprocess(m_runtime, *contents, info);
+            if (!preprocessed.has_value())
+            {
+                result.ok = false;
+            }
+            else if (!m_runtime.parser_sqf().parse(m_runtime, *preprocessed, info).has_value())
+            {
+                result.ok = false;
+            }
+        }
+    }
+    catch (const std::exception& ex)
+    {
+        if (result.file.empty())
+        {
+            // path.string() itself can fail on Windows for file names
+            // outside the active code page.
+            auto utf8 = path.u8string();
+            result.file.assign(utf8.begin(), utf8.end());
+        }
+        m_logger.log(sqf::cli::cli_message(loglevel::error, sqf::cli::codes::input_error,
+            LogLocationInfo(result.file, 0, 0), std::string("Compile check aborted: ") + ex.what()));
+        result.ok = false;
+    }
+    result.errors = m_logger.end_capture(result.errors_truncated);
+    if (!result.errors.empty())
+    {
+        result.ok = false;
+    }
+    return result;
+}
+
+void cli::compile_check(const std::vector<std::string>& inputs, const std::vector<std::string>& excludes)
+{
+    auto collected = sqf::cli::collect_compile_check_files(inputs, excludes);
+    sqf::cli::compile_check_summary summary;
+    summary.excluded = collected.excluded;
+
+    for (auto& file : collected.files)
+    {
+        sqf::cli::compile_check_result result;
+        if (file.missing)
+        {
+            result.file = file.path.string();
+            result.ok = false;
+            m_logger.begin_capture();
+            m_logger.log(sqf::cli::cli_message(loglevel::error, sqf::cli::codes::input_error,
+                LogLocationInfo(result.file, 0, 0), "Compile check input is neither a file nor a directory."));
+            result.errors = m_logger.end_capture(result.errors_truncated);
+        }
+        else
+        {
+            result = compile_check_file(file.path);
+        }
+        if (!result.ok)
+        {
+            std::cout << "Compile check failed: " << result.file << std::endl;
+        }
+        summary.results.push_back(std::move(result));
+    }
+    if (verbose() && summary.excluded > 0)
+    {
+        std::cout << "Compile check excluded " << summary.excluded << " files." << std::endl;
+    }
+    std::cout << "Compile check: " << summary.results.size() << " files, " << summary.failed() << " failed" << std::endl;
+    m_compile_check = std::move(summary);
+}
+
+int cli::run_impl(size_t argc, const char** argv)
 {
     std::string executable_path;
     {
@@ -416,7 +583,7 @@ int cli::run(size_t argc, const char** argv)
         std::cout << "\x1B[95m[CLI-INARG-PRINT]\033[0m" << "    " << std::setw(3) << i << ": `" << argv[i] << "`" << std::endl;
     }
 #endif // DF__CLI_PRINT_INPUT_ARGS
-    TCLAP::CmdLine cmd("Emulates the ArmA-Series SQF environment.", ' ', std::string{ VERSION_FULL } + " (" + g_GIT_SHA1 + ")\n");
+    TCLAP::CmdLine cmd("Emulates the ArmA-Series SQF environment.", ' ', version_string() + "\n");
 
     // Logswitches
     CMDADD(TCLAP::SwitchArg, verboseArg, "V", "verbose", "Enables additional output.", false);
@@ -431,6 +598,15 @@ int cli::run(size_t argc, const char** argv)
     CMDADD(TCLAP::SwitchArg,                noExecutePrintArg,          "",     "no-execute-print",         "Disables the `Executing...` and two horizontal lines hint printing.", false);
     CMDADD(TCLAP::SwitchArg,                noSpawnPlayerArg,           "",     "no-spawn-player",          "Prevents automatic player creation.", false);
     CMDADD(TCLAP::SwitchArg,                noLoadExecDirArg,           "",     "no-load-executable-dir",   "Does not adds the executable path to the virtual file system.", false);
+
+    // Run evaluation (CI)
+    CMDADD(TCLAP::SwitchArg,                failOnErrorArg,             "",     "fail-on-error",            "Exits with code 1 if any message of level error or fatal was logged (preprocessor, parser, runtime, config, uncaught throw) and the exit code would otherwise be 0. A non-zero exit code set via exitcode__ is returned unchanged.", false);
+    CMDADD(TCLAP::ValueArg<std::string>,    reportJsonArg,              "",     "report-json",              "Writes a JSON report of the run (exit code, message counts, errors, warnings, unimplemented commands called, compile check results) to the provided file at exit. " RELPATHHINT, false, "", "PATH");
+    CMDADD(TCLAP::SwitchArg,                reportUnimplementedArg,     "",     "report-unimplemented",     "Prints a summary of all unimplemented (stub) commands that were called to stdout at exit.", false);
+    CMDADD(TCLAP::SwitchArg,                unimplementedAsErrorArg,    "",     "unimplemented-as-error",   "Counts every call of an unimplemented (stub) command as an error (for --fail-on-error and the report) instead of a warning.", false);
+    CMDADD(TCLAP::MultiArg<std::string>,    suppressWarningArg,         "",     "suppress-warning",         "Drops messages with the provided numeric code (eg. 60091 for 'Assigning nil to variable') from output, counts and report. Only warning, info, verbose and trace messages can be suppressed.", false, "CODE");
+    CMDADD(TCLAP::MultiArg<std::string>,    compileCheckArg,            "",     "compile-check",            "Preprocesses and parses (without executing) the provided SQF file, or every *.sqf file found recursively in the provided directory, before any other input is run. Continues after failures. If no other input is provided, exits with 0 if every file compiled and 1 otherwise. " RELPATHHINT, false, "PATH");
+    CMDADD(TCLAP::MultiArg<std::string>,    compileCheckExcludeArg,     "",     "compile-check-exclude",    "Skips files of a --compile-check directory whose path relative to that directory (forward slashes) matches the provided glob. Supports '*', '**' and '?'; case-insensitive.", false, "GLOB");
 
     // Emulation Configuration
     CMDADD(TCLAP::SwitchArg,                useCfgFunctionsArg,         "",     "use-cfg-functions",        "Adds a script which will load the functions present in CfgFunctions.", false);
@@ -488,6 +664,32 @@ int cli::run(size_t argc, const char** argv)
         return cli_from_file(argv[0], std::filesystem::path(cliFileArg.getValue()));
     }
     m_automated = automatedArg.getValue();
+
+    /* Run evaluation */ {
+        m_fail_on_error = failOnErrorArg.getValue();
+        m_report_json = reportJsonArg.getValue();
+        m_report_unimplemented = reportUnimplementedArg.getValue();
+        m_logger.unimplemented_as_error(unimplementedAsErrorArg.getValue());
+        for (auto& value : suppressWarningArg.getValue())
+        {
+            errno = 0;
+            char* end = nullptr;
+            auto code = std::strtoull(value.c_str(), &end, 10);
+            if (value.empty() || end == nullptr || *end != '\0' || errno != 0 || value.find('-') != std::string::npos)
+            {
+                m_good = false;
+                std::cerr << "Invalid value '" << value << "' for --suppress-warning, expected a numeric message code." << std::endl;
+                continue;
+            }
+            if (sqf::cli::is_error_code(static_cast<size_t>(code)))
+            {
+                m_logger.log(sqf::cli::cli_message(loglevel::warning, sqf::cli::codes::suppress_ignored, {},
+                    "Ignoring '--suppress-warning " + value + "': messages of level error or fatal cannot be suppressed."));
+                continue;
+            }
+            m_logger.suppress(static_cast<size_t>(code));
+        }
+    }
 
     /* Basic setup */ {
         m_runtime.parser_config(std::make_unique<sqf::parser::config::parser>(m_logger));
@@ -882,6 +1084,21 @@ for "_i" from 0 to (count _cfgFunctions - 1) do
             catch (const std::runtime_error& ex) {
                 m_good = false;
                 std::cout << "Failed to load file " << ex.what() << std::endl;
+            }
+        }
+    }
+
+    /* Compile check */ {
+        if (!compileCheckArg.getValue().empty())
+        {
+            compile_check(compileCheckArg.getValue(), compileCheckExcludeArg.getValue());
+            size_t pending_files = 0;
+            for (auto& [key, generators] : m_files) { pending_files += generators.size(); }
+            if (pending_files == 0 && !interactiveArg.getValue())
+            {
+                // Only --compile-check inputs: nothing left to run. finalize()
+                // turns failed files into exit code 1.
+                return m_good ? 0 : -1;
             }
         }
     }

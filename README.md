@@ -56,6 +56,60 @@ For Issues please use [this](https://github.com/SQFvm/vm/blob/master/ISSUE_TEMPL
 WIP, for now please refer to the Discord.
 
 
+### CI usage / evaluating runs
+
+Without further options the exit code only reflects inputs that failed to load, preprocess or parse, or a value set with `exitcode__`: a script that dies with a runtime error still exits `0`. These options make a run machine-checkable without scraping the console output:
+
+| Option | Effect |
+|--------|--------|
+| `--fail-on-error` | Exit with `1` if any message of level error or fatal was logged (preprocessor, parser, config, runtime, uncaught `throw`) and the exit code would otherwise be `0`. A non-zero `exitcode__` value always wins and is returned unchanged. |
+| `--report-json PATH` | Write a JSON report (see below) when the process ends, also after errors. |
+| `--report-unimplemented` | Print `Unimplemented commands called: N distinct, M calls` and one line per called stub command (count, first location) at exit. |
+| `--unimplemented-as-error` | Count every call of a stub command (`[NOT IMPLEMENTED]`) as an error instead of a warning, for `--fail-on-error` and the report. Execution is not affected. |
+| `--suppress-warning CODE` | Repeatable. Drop messages with this numeric code from output, counts and report. Only warning/info/verbose/trace codes can be suppressed; an error/fatal code is ignored with a warning. |
+| `--compile-check PATH` | Repeatable; a file or a directory (searched recursively for `*.sqf`, extension case-insensitive, sorted by path). Preprocesses each file with the `-v` mappings and `-D` defines, exactly as if it were compiled on its own (no macro leaks between files, `#include`s resolve like for `preprocessFileLineNumbers`), then parses it without executing anything. Prints `Compile check failed: <file>` per failure and `Compile check: <n> files, <f> failed`. Runs before any other input; if there is no other input, exits `0` if every file compiled and `1` otherwise. A failed compile check also turns an exit code of `0` of a mixed run into `1`. |
+| `--compile-check-exclude GLOB` | Repeatable. Skip files whose path relative to the `--compile-check` directory (forward slashes) matches the glob: `*` (within one folder), `**` (any number of folders, `**/` also none), `?`; case-insensitive. |
+
+Very common noise warnings and their codes: `60091` "Assigning nil to variable", `10005` "Macro defined twice", `60008` "Expected the first element of the array to be of the type ...", `60059` "Provided value is null", `60061` "No config entry with the name ... could be located", `60093` "Nil value provided for right-handed argument", `60097` stub command called (`[NOT IMPLEMENTED]`). The code of any message is listed in the JSON report.
+
+```sh
+# run a test suite, fail on any error, keep a report for the CI job
+sqfvm -a --no-execute-print --fail-on-error --suppress-warning 60091 \
+      -v "$PWD/src|/" -i src/Tests/RunTests.sqf --report-json sqfvm-report.json
+
+# compile check a whole mission in one process
+sqfvm -a -v "$PWD/src|/" -D _SQF_VM --compile-check src \
+      --compile-check-exclude "**/tests/**" --report-json compile-report.json
+```
+
+The report (`exitCode` is the code the parent process sees; `errors`/`warnings` are capped at 2000 entries each, `counts` stay exact, and `errorsTruncated`/`warningsTruncated` are added when capped; `compileCheck` is only present with `--compile-check`):
+
+```json
+{
+  "sqfvm": "2.0.0 - Dec 14 2026 12:00:00 (<git sha>)",
+  "exitCode": 1,
+  "counts": {"fatal": 1, "error": 1, "warning": 1, "info": 0},
+  "errors": [
+    {"level": "error", "code": 60009, "file": "/work/src/test.sqf", "line": 2, "column": 23, "message": "The requested index five exceeds the available range of one."},
+    {"level": "fatal", "code": 60001, "file": "/work/src/test.sqf", "line": 2, "column": 23, "message": "Stacktrace: ..."}
+  ],
+  "warnings": [
+    {"level": "warning", "code": 60097, "file": "/work/src/test.sqf", "line": 1, "column": 0, "message": "[NOT IMPLEMENTED] librarycredits"}
+  ],
+  "unimplemented": [
+    {"command": "librarycredits", "count": 1, "file": "/work/src/test.sqf", "line": 1, "column": 0}
+  ],
+  "compileCheck": {"files": 2, "failed": 1, "excluded": 0, "results": [
+    {"file": "/work/src/bad.sqf", "ok": false, "errors": [
+      {"level": "error", "code": 30015, "file": "/work/src/bad.sqf", "line": 3, "column": 23, "message": "Parse Error: syntax error, unexpected ;, expecting ] or \",\""}
+    ]},
+    {"file": "/work/src/good.sqf", "ok": true, "errors": []}
+  ]}
+}
+```
+
+`message` is the formatted log message without the level prefix (`[ERR]`), without the `[L<line>|C<column>|<file>]` location prefix (it is in `file`/`line`/`column`) and without ANSI colors. Messages the CLI itself raises use codes `90001` (ignored `--suppress-warning`), `90002` (unreadable `--compile-check` input) and `90003` (run aborted, eg. a missing input file).
+
 ### Regenerating the Bison parsers
 
 The generated C++ parser sources are checked in, so Bison is not required for a normal build. After changing one of the `parser.y` grammars, regenerate all parser sources with a pinned Bison 3.8.2 container:

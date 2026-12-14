@@ -1,0 +1,115 @@
+# Tests for the CI evaluation options of the CLI: --fail-on-error,
+# --report-json, --report-unimplemented, --unimplemented-as-error,
+# --suppress-warning, --compile-check(-exclude) and --parse-only exit codes.
+#
+# Exit codes and console output are checked with run_and_check.cmake (CMake
+# only); the JSON report is checked by check_report.py, which is skipped when
+# no python3 interpreter is available.
+
+set(CLI_TESTS_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+set(CLI_SCRIPTS ${CLI_TESTS_DIR}/scripts)
+set(CLI_FIXTURE ${CLI_TESTS_DIR}/compile_check)
+
+# add_cli_test(<name> EXIT <code>|nonzero [STDOUT <regex>...] [REJECT <regex>] ARGS <sqfvm args...>)
+# Each STDOUT regex (at most three) must match a line of stdout, REJECT none.
+function(add_cli_test name)
+    cmake_parse_arguments(PARSE_ARGV 1 CLI "" "EXIT;REJECT" "STDOUT;ARGS")
+    set(defines -DSQFVM=$<TARGET_FILE:sqfvm> -DEXPECT_EXIT=${CLI_EXIT})
+    set(index "")
+    foreach(regex IN LISTS CLI_STDOUT)
+        list(APPEND defines "-DEXPECT_STDOUT${index}=${regex}")
+        if(index STREQUAL "")
+            set(index 2)
+        else()
+            math(EXPR index "${index} + 1")
+        endif()
+    endforeach()
+    if(DEFINED CLI_REJECT)
+        list(APPEND defines "-DREJECT_STDOUT=${CLI_REJECT}")
+    endif()
+    add_test(
+        NAME "cli.${name}"
+        COMMAND ${CMAKE_COMMAND} ${defines} -P ${CLI_TESTS_DIR}/run_and_check.cmake -- ${CLI_ARGS}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    )
+    set_tests_properties("cli.${name}" PROPERTIES TIMEOUT 60)
+endfunction()
+
+set(RUN -a --no-execute-print)
+
+# --fail-on-error
+add_cli_test(fail_on_error.runtime_error EXIT 1
+    ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/runtime_error.sqf)
+add_cli_test(fail_on_error.runtime_error_without_flag EXIT 0
+    STDOUT "exceeds the available range"
+    ARGS ${RUN} -i ${CLI_SCRIPTS}/runtime_error.sqf)
+add_cli_test(fail_on_error.exitcode_wins EXIT 3
+    ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/error_then_exitcode.sqf)
+add_cli_test(fail_on_error.uncaught_throw EXIT 1
+    ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/uncaught_throw.sqf)
+add_cli_test(fail_on_error.clean EXIT 0
+    ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/clean.sqf)
+
+# --parse-only must not exit 0 on a parse error
+add_cli_test(parse_only.parse_error EXIT nonzero
+    ARGS ${RUN} --parse-only -i ${CLI_SCRIPTS}/parse_error.sqf)
+add_cli_test(parse_only.clean EXIT 0
+    ARGS ${RUN} --parse-only -i ${CLI_SCRIPTS}/clean.sqf)
+
+# Unimplemented (stub) commands
+add_cli_test(unimplemented.summary EXIT 0
+    STDOUT "Unimplemented commands called: 2 distinct, 3 calls"
+           "^ +2  librarycredits +first at .*unimplemented\\.sqf:1:[0-9]+$"
+           "^ +1  markasfinishedonsteam  first at .*unimplemented\\.sqf:3:[0-9]+$"
+    ARGS ${RUN} --fail-on-error --report-unimplemented -i ${CLI_SCRIPTS}/unimplemented.sqf)
+add_cli_test(unimplemented.as_error EXIT 1
+    STDOUT "\\[ERR\\] .*\\[NOT IMPLEMENTED\\] librarycredits"
+    ARGS ${RUN} --fail-on-error --unimplemented-as-error -i ${CLI_SCRIPTS}/unimplemented.sqf)
+
+# --suppress-warning (60091: "Assigning nil to variable")
+add_cli_test(suppress_warning.not_suppressed EXIT 0
+    STDOUT "Assigning nil to variable"
+    ARGS ${RUN} -i ${CLI_SCRIPTS}/nil_assign.sqf)
+add_cli_test(suppress_warning.suppressed EXIT 0
+    REJECT "Assigning nil to variable"
+    ARGS ${RUN} --suppress-warning 60091 -i ${CLI_SCRIPTS}/nil_assign.sqf)
+add_cli_test(suppress_warning.error_code_ignored EXIT 1
+    STDOUT "Ignoring '--suppress-warning 60009'" "exceeds the available range"
+    ARGS ${RUN} --fail-on-error --suppress-warning 60009 -i ${CLI_SCRIPTS}/runtime_error.sqf)
+
+# --compile-check / --compile-check-exclude
+set(COMPILE_CHECK --compile-check ${CLI_FIXTURE} -D CC_REQUIRED "-v" "${CLI_FIXTURE}|/cc_fixture"
+    --compile-check-exclude "known_bad/**" --compile-check-exclude "**/skip_*.sqf")
+add_cli_test(compile_check.one_failure EXIT 1
+    STDOUT "Compile check failed: .*bad\\.sqf" "Compile check: 9 files, 1 failed"
+    REJECT "Compile check failed: .*(good|with_include|virtual_include|leak_use|UPPER)"
+    ARGS -a ${COMPILE_CHECK})
+add_cli_test(compile_check.all_good EXIT 0
+    STDOUT "Compile check: 8 files, 0 failed"
+    ARGS -a ${COMPILE_CHECK} --compile-check-exclude "bad.sqf")
+add_cli_test(compile_check.without_define EXIT 1
+    STDOUT "Compile check failed: .*needs_define\\.sqf" "Compile check: 9 files, 2 failed"
+    ARGS -a --compile-check ${CLI_FIXTURE} "-v" "${CLI_FIXTURE}|/cc_fixture"
+         --compile-check-exclude "known_bad/**" --compile-check-exclude "**/skip_*.sqf")
+add_cli_test(compile_check.then_run EXIT 1
+    STDOUT "Compile check: 1 files, 1 failed" "\\[DIAG_LOG\\] clean"
+    ARGS ${RUN} --compile-check ${CLI_FIXTURE}/bad.sqf -i ${CLI_SCRIPTS}/clean.sqf)
+
+# JSON report content
+find_package(Python3 COMPONENTS Interpreter QUIET)
+foreach(scenario runtime_error unimplemented suppress compile_check escaping truncation error_code_table)
+    if(Python3_Interpreter_FOUND)
+        add_test(
+            NAME "cli.report.${scenario}"
+            COMMAND ${Python3_EXECUTABLE} ${CLI_TESTS_DIR}/check_report.py
+                    --sqfvm $<TARGET_FILE:sqfvm>
+                    --tests-dir ${CLI_TESTS_DIR}
+                    --work-dir ${CMAKE_CURRENT_BINARY_DIR}/report.${scenario}
+                    ${scenario}
+        )
+        set_tests_properties("cli.report.${scenario}" PROPERTIES TIMEOUT 300)
+    else()
+        add_test(NAME "cli.report.${scenario}" COMMAND ${CMAKE_COMMAND} -E echo "SKIPPED: python3 not found")
+        set_tests_properties("cli.report.${scenario}" PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED")
+    endif()
+endforeach()

@@ -36,3 +36,13 @@ add_subdirectory(config-invalid)
 add_subdirectory(config-compat)
 add_subdirectory(cba)
 add_subdirectory(cli)
+
+# Every command signature must be registered exactly once. runtime.h reports a
+# second registration on stderr (the first one wins), so this fails in release
+# builds too, e.g. after an upstream merge adds a command a fork module has.
+add_test(
+	NAME "operators.unique"
+	COMMAND sqfvm -a --suppress-welcome --no-execute-print --sqf "diag_log 1;"
+	WORKING_DIRECTORY ${TEST_ROOT_LOCATION}
+)
+set_tests_properties("operators.unique" PROPERTIES FAIL_REGULAR_EXPRESSION "duplicate operator registration" TIMEOUT 11)

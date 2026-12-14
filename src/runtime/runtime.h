@@ -1,4 +1,6 @@
 #pragma once
+#include <cstdio>
+#include <string_view>
 
 #include "logging.h"
 #include "diagnostics/breakpoint.h"
@@ -208,8 +210,17 @@ namespace sqf::runtime {
             return m_operators_by_name_binary.find(key) != m_operators_by_name_binary.end();
         }
 
+        // A second registration for the same name and argument types is a
+        // programming error (two modules implement one command, or a stub in
+        // ops_dummy_*.cpp shadows nothing). The first registration wins; the
+        // report goes to stderr in every build type so that the
+        // "operators.unique" test catches it in release builds too.
+        static void report_duplicate_sqfop(const char* kind, std::string_view name) {
+            std::fprintf(stderr, "duplicate operator registration: %s %.*s\n", kind, static_cast<int>(name.size()), name.data());
+        }
+
         void register_sqfop(sqf::runtime::sqfop_binary op) {
-            assert(!sqfop_exists(op.get_key()));
+            if (sqfop_exists(op.get_key())) { report_duplicate_sqfop("binary", op.name()); return; }
             m_operators_binary.insert({op.get_key(), op});
             m_operators_by_name_binary[std::string(op.name())].push_back(m_operators_binary[op.get_key()]);
         }
@@ -234,7 +245,7 @@ namespace sqf::runtime {
         }
 
         void register_sqfop(sqf::runtime::sqfop_unary op) {
-            assert(!sqfop_exists(op.get_key()));
+            if (sqfop_exists(op.get_key())) { report_duplicate_sqfop("unary", op.name()); return; }
             m_operators_unary.insert({op.get_key(), op});
             m_operators_by_name_unary[std::string(op.name())].push_back(m_operators_unary[op.get_key()]);
         }
@@ -256,7 +267,7 @@ namespace sqf::runtime {
         }
 
         void register_sqfop(sqf::runtime::sqfop_nular op) {
-            assert(!sqfop_exists(op.get_key()));
+            if (sqfop_exists(op.get_key())) { report_duplicate_sqfop("nular", op.name()); return; }
             m_operators_nular.insert({op.get_key(), op});
         }
 

@@ -228,6 +228,9 @@ namespace
         std::vector<std::pair<std::string, float>> dynamic_simulation_distances = {
             { "GROUP", 500 }, { "VEHICLE", 350 }, { "EMPTYVEHICLE", 250 }, { "PROP", 50 }
         };
+        // setDynamicSimulationDistanceCoef multipliers. Arma only documents
+        // "IsMoving" (default 2); other classes are stored too and default 1.
+        std::vector<std::pair<std::string, float>> dynamic_simulation_coefs = { { "ISMOVING", 2 } };
         std::vector<std::weak_ptr<object>> remains_collector;
         size_t saves = 0;
     };
@@ -2494,6 +2497,22 @@ namespace
         auto it = std::find_if(list.begin(), list.end(), [&](const auto& p) { return p.first == category; });
         return it == list.end() ? 0.0f : it->second;
     }
+    value setdynamicsimulationdistancecoef_string_scalar(runtime& rt, value::cref left, value::cref right)
+    {
+        auto cls = to_upper(str_of(left));
+        auto& list = session(rt).dynamic_simulation_coefs;
+        auto it = std::find_if(list.begin(), list.end(), [&](const auto& p) { return p.first == cls; });
+        if (it == list.end()) { list.emplace_back(cls, num_of(right)); }
+        else { it->second = num_of(right); }
+        return {};
+    }
+    value dynamicsimulationdistancecoef_string(runtime& rt, value::cref right)
+    {
+        auto cls = to_upper(str_of(right));
+        auto& list = session(rt).dynamic_simulation_coefs;
+        auto it = std::find_if(list.begin(), list.end(), [&](const auto& p) { return p.first == cls; });
+        return it == list.end() ? 1.0f : it->second;
+    }
     value enabledynamicsimulationsystem_boolean(runtime& rt, value::cref right)
     {
         session(rt).dynamic_simulation_system = bool_of(right);
@@ -3593,6 +3612,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "triggerDynamicSimulation", t_object(), t_boolean(), "Sets whether the object wakes up dynamically simulated entities; read back by canTriggerDynamicSimulation.", triggerdynamicsimulation_object_boolean));
     runtime.register_sqfop(unary("canTriggerDynamicSimulation", t_object(), "Checks if the object wakes up dynamically simulated entities (default: only the player).", cantriggerdynamicsimulation_object));
     runtime.register_sqfop(binary(4, "setDynamicSimulationDistance", t_string(), t_scalar(), "Sets the activation distance of a category (Group, Vehicle, EmptyVehicle, Prop).", setdynamicsimulationdistance_string_scalar));
+    runtime.register_sqfop(binary(4, "setDynamicSimulationDistanceCoef", t_string(), t_scalar(), "Sets the activation distance multiplier of a class (\"IsMoving\", default 2); read back by dynamicSimulationDistanceCoef. Other class names are stored as well.", setdynamicsimulationdistancecoef_string_scalar));
+    runtime.register_sqfop(unary("dynamicSimulationDistanceCoef", t_string(), "Returns the activation distance multiplier of a class (\"IsMoving\" defaults to 2, classes never set to 1).", dynamicsimulationdistancecoef_string));
     runtime.register_sqfop(unary("dynamicSimulationDistance", t_string(), "Returns the activation distance of a category (defaults 500/350/250/50).", dynamicsimulationdistance_string));
     runtime.register_sqfop(unary("enableDynamicSimulationSystem", t_boolean(), "Enables/disables the dynamic simulation system; read back by dynamicSimulationSystemEnabled. Nothing is ever frozen by it here.", enabledynamicsimulationsystem_boolean));
     runtime.register_sqfop(nular("dynamicSimulationSystemEnabled", "Checks if the dynamic simulation system is enabled (default false).", dynamicsimulationsystemenabled_));

@@ -1432,42 +1432,67 @@ namespace
     // inArea - unlike nearRoads/nearestLocations above, this is real,
     // computable geometry, not a "nothing is modeled" stub: every call site
     // in Vindicta uses the array-shape form (center, a, b, angle,
-    // isRectangle[, height]), never a marker name, so only that form needs
-    // support. Height (the array's optional 6th element) is always -1
-    // (infinite) at every call site, and inArea is a ground/screen-plane
-    // (2D) test in real Arma regardless, so Z is never consulted here.
-    bool inarea_check(runtime& runtime, float px, float py, value::cref right)
+    // isRectangle[, c]), never a marker name, so only that form needs
+    // support. angle and isRectangle are optional (0 / false, since Arma
+    // 2.20) and center may also be an object. The area is 2D unless c (the
+    // z half-axis, default -1) is >= 0; the world is flat, so AGL == ASL.
+    bool inarea_check(runtime& runtime, ::sqf::runtime::vec3 p, value::cref right)
     {
         auto shape = right.data<d_array>();
-        if (shape->size() < 5)
+        if (shape->size() < 3)
         {
-            runtime.__logmsg(err::ExpectedMinimumArraySizeMissmatchWeak(runtime.context_active().current_frame().diag_info_from_position(), 5, shape->size()));
+            runtime.__logmsg(err::ExpectedMinimumArraySizeMissmatchWeak(runtime.context_active().current_frame().diag_info_from_position(), 3, shape->size()));
             return false;
         }
-        if (!shape->at(0).is<t_array>())
+        ::sqf::runtime::vec3 center{};
+        if (shape->at(0).is<t_object>())
+        {
+            auto obj = shape->at(0).data<d_object>();
+            if (obj->is_null())
+            {
+                return false;
+            }
+            center = obj->value()->position();
+        }
+        else if (shape->at(0).is<t_array>())
+        {
+            auto arr = shape->at(0).data<d_array>();
+            if (!arr->check_type(runtime, t_scalar(), 2, 3))
+            {
+                return false;
+            }
+            center = *arr;
+        }
+        else
         {
             return false;
         }
-        auto center = shape->at(0).data<d_array>();
-        if (center->size() < 2)
+        for (size_t i = 1; i < std::min<size_t>(shape->size(), 6); i++)
         {
-            return false;
+            if (!shape->at(i).is(i == 4 ? sqf::runtime::type(t_boolean()) : sqf::runtime::type(t_scalar())))
+            {
+                runtime.__logmsg(err::ExpectedArrayTypeMissmatch(runtime.context_active().current_frame().diag_info_from_position(), i, i == 4 ? sqf::runtime::type(t_boolean()) : sqf::runtime::type(t_scalar()), shape->at(i).type()));
+                return false;
+            }
         }
-        auto cx = center->at(0).data<d_scalar, float>();
-        auto cy = center->at(1).data<d_scalar, float>();
         auto a = shape->at(1).data<d_scalar, float>();
         auto b = shape->at(2).data<d_scalar, float>();
-        auto angledeg = shape->at(3).data<d_scalar, float>();
-        auto isrect = shape->at(4).data<d_boolean, bool>();
+        auto angledeg = shape->size() > 3 ? shape->at(3).data<d_scalar, float>() : 0.0f;
+        auto isrect = shape->size() > 4 ? shape->at(4).data<d_boolean, bool>() : false;
+        auto height = shape->size() > 5 ? shape->at(5).data<d_scalar, float>() : -1.0f;
         if (a <= 0.0f || b <= 0.0f)
+        {
+            return false;
+        }
+        if (height >= 0.0f && std::abs(p.z - center.z) > height)
         {
             return false;
         }
         // Rotate the world-space delta into the shape's own (unrotated)
         // frame - inverse of the clockwise-from-north rotation Arma uses
         // for marker/trigger/area angles.
-        float dx = px - cx;
-        float dy = py - cy;
+        float dx = p.x - center.x;
+        float dy = p.y - center.y;
         float rad = angledeg * 3.14159265358979323846f / 180.0f;
         float c = std::cos(rad);
         float s = std::sin(rad);
@@ -1485,11 +1510,11 @@ namespace
     value inarea_array_array(runtime& runtime, value::cref left, value::cref right)
     {
         auto pos = left.data<d_array>();
-        if (pos->size() < 2)
+        if (!pos->check_type(runtime, t_scalar(), 2, 3))
         {
             return false;
         }
-        return inarea_check(runtime, pos->at(0).data<d_scalar, float>(), pos->at(1).data<d_scalar, float>(), right);
+        return inarea_check(runtime, *pos, right);
     }
 
     value inarea_object_array(runtime& runtime, value::cref left, value::cref right)
@@ -1499,8 +1524,7 @@ namespace
         {
             return false;
         }
-        auto pos = obj->value()->position();
-        return inarea_check(runtime, pos.x, pos.y, right);
+        return inarea_check(runtime, obj->value()->position(), right);
     }
 
     // = = = = = = = = Third batch, graduated from ops_dummy_*.cpp = = = = = = = =
@@ -1971,8 +1995,8 @@ void sqf::operators::ops_object(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("vest", t_object(), "Returns the classname of the unit's vest, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));
     runtime.register_sqfop(unary("getPosATL", t_object(), "Returns the object position in format PositionATL. No terrain is loaded in this headless engine, so ATL/AGL/ASL all mean the same thing position already returns.", position_object));
     runtime.register_sqfop(unary("publicVariable", t_string(), "Broadcasts a variable to all machines. No network exists in this single-process VM, so this is a no-op.", publicvariable_string));
-    runtime.register_sqfop(binary(4, "inArea", t_array(), t_array(), "Checks whether a position is inside the given area (array-shape form: [center, a, b, angle, isRectangle]).", inarea_array_array));
-    runtime.register_sqfop(binary(4, "inArea", t_object(), t_array(), "Checks whether an object's position is inside the given area (array-shape form: [center, a, b, angle, isRectangle]).", inarea_object_array));
+    runtime.register_sqfop(binary(4, "inArea", t_array(), t_array(), "Checks whether a position is inside the given area (array-shape form: [center, a, b, angle, isRectangle, c]; angle, isRectangle and the z half-axis c are optional, c < 0 checks in 2D).", inarea_array_array));
+    runtime.register_sqfop(binary(4, "inArea", t_object(), t_array(), "Checks whether an object's position is inside the given area (array-shape form: [center, a, b, angle, isRectangle, c]; angle, isRectangle and the z half-axis c are optional, c < 0 checks in 2D).", inarea_object_array));
 
     // Third batch, graduated from ops_dummy_*.cpp - see the function definitions above.
     runtime.register_sqfop(unary("getDir", t_object(), "Returns direction (facing) of the object in degrees (0-360, clockwise from north).", getdir_object));

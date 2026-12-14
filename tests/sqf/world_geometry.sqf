@@ -248,6 +248,21 @@
         deleteVehicle _o;
         _r
     }], ["012056", "000000", "000000"]],
+    ["assertEqual", ["inArea with optional fields, object centre and height", {
+        private _o = "Box_F" createVehicle [10, 10, 0];
+        private _r = [
+            [12, 10] inArea [_o, 3, 1],
+            [10, 12] inArea [_o, 3, 1],
+            [10, 12.5] inArea [_o, 3, 1, 90, true],
+            [10, 14] inArea [_o, 3, 1, 90, true],
+            _o inArea [[10, 10, 50], 5, 5, 0, false, -1],
+            _o inArea [[10, 10, 50], 5, 5, 0, false, 10],
+            _o inArea [[10, 10, 5], 5, 5, 0, false, 10],
+            [0, 0] inArea [objNull, 1, 1]
+        ];
+        deleteVehicle _o;
+        _r
+    }], [true, false, true, false, true, false, true, false]],
     ["assertEqual", ["inPolygon", {
         private _poly = [[0, 0], [10, 0], [10, 10], [0, 10]];
         [[5, 5] inPolygon _poly, [15, 5] inPolygon _poly, [5, 5, 100] inPolygon _poly, [1, 1] inPolygon []]

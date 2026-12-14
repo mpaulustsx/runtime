@@ -23,6 +23,7 @@
 #include <cmath>
 #include "d_group.h"
 #include "d_side.h"
+#include "ops_units.h"
 
 
 #include <cstdlib>
@@ -268,13 +269,14 @@ namespace
         auto grp = left.data<d_group>();
         auto arr = right.data<d_array>();
         
-        if (arr->check_type(runtime, std::array<sqf::runtime::type, 5> { t_string(), t_array(), t_array(), t_scalar(), t_string() }))
+        // The type check used to be inverted, so every valid call returned nil.
+        if (!arr->check_type(runtime, std::array<sqf::runtime::type, 5> { t_string(), t_array(), t_array(), t_scalar(), t_string() }))
         {
             return {};
         }
         auto type = arr->at(0).data<d_string, std::string>();
         auto position = arr->at(1).data<d_array>();
-        if (!position->check_type(runtime, t_scalar(), 3))
+        if (!position->check_type(runtime, t_scalar(), 2, 3))
         {
             return {};
         }
@@ -312,8 +314,9 @@ namespace
         veh->position({
             position->at(0).data<d_scalar, float>() + scatterX,
             position->at(1).data<d_scalar, float>() + scatterY,
-            position->at(2).data<d_scalar, float>()
+            position->size() > 2 ? position->at(2).data<d_scalar, float>() : 0.0f
             });
+        sqf::operators::units::on_unit_created(runtime, veh, grp->is_null() ? nullptr : grp->value(), 0.5f, "PRIVATE");
         return std::make_shared<d_object>(veh);
     }
     value createUnit_string_array(runtime& runtime, value::cref left, value::cref right)
@@ -335,7 +338,7 @@ namespace
             return {};
         }
         auto position = arr->at(0).data<d_array>();
-        if (!position->check_type(runtime, t_scalar(), 3))
+        if (!position->check_type(runtime, t_scalar(), 2, 3))
         {
             return {};
         }
@@ -412,15 +415,12 @@ namespace
         }
         auto veh = object::create(runtime, conf, false);
         auto obj = std::make_shared<d_object>(veh);
-        if (!grp->is_null())
-        {
-            grp->value()->push_back(obj);
-        }
+        sqf::operators::units::on_unit_created(runtime, veh, grp->is_null() ? nullptr : grp->value(), static_cast<float>(skill), rank);
 
         veh->position({
             position->at(0).data<d_scalar, float>(),
             position->at(1).data<d_scalar, float>(),
-            position->at(2).data<d_scalar, float>()
+            position->size() > 2 ? position->at(2).data<d_scalar, float>() : 0.0f
             });
         return obj;
     }
@@ -675,32 +675,16 @@ namespace
     }
     value side_object(runtime& runtime, value::cref right)
     {
-        auto obj = right.data<d_object>();
-        if (obj->is_null())
-        {
-            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
-            return std::make_shared<d_side>(d_side::side::Empty);
-        }
-        else
-        {
-            auto grp = obj->value()->group();
-            if (grp->is_null())
-            {
-                runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
-                return std::make_shared<d_side>(d_side::side::Empty);
-            }
-            else
-            {
-                return grp->value()->side();
-            }
-        }
+        // Captives/dead units, crewed and empty vehicles: see ops_units.cpp.
+        return sqf::operators::units::side_of(runtime, right);
     }
     value allunits_(runtime& runtime)
     {
         auto arr = std::make_shared<d_array>();
         for (auto& object : runtime.storage<object::object_storage>())
         {
-            if (object->is_vehicle())
+            // allUnits lists living units only, and never agents.
+            if (object->is_vehicle() || !object->alive() || sqf::operators::units::is_agent(runtime, *object))
                 continue;
             arr->push_back(value(std::make_shared<d_object>(object)));
         }
@@ -851,11 +835,8 @@ namespace
             return {};
         }
         auto obj = r->value();
-        if (!obj->is_vehicle())
-        {
-            runtime.__logmsg(err::ExpectedVehicleWeak(runtime.context_active().current_frame().diag_info_from_position()));
-            return right;
-        }
+        // Units are not vehicles, but a unit sitting in one is what vehicle is
+        // for: return the vehicle it is in, else the unit itself.
         auto parent = obj->parent_object();
         if (parent->is_null() || !parent->value()->is_vehicle())
         {
@@ -1158,8 +1139,8 @@ namespace
             runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
             return {};
         }
-        obj->value()->disable_ai(right.data<d_string, std::string>());
-        return {};
+        // Upper-cased (and "ALL" expanded) so enableAI/checkAIFeature see it.
+        return sqf::operators::units::disable_ai(runtime, left, right);
     }
 
     value worldsize_(runtime& runtime)
@@ -1276,6 +1257,7 @@ namespace
             position->at(1).data<d_scalar, float>() + offY,
             position->size() > 2 ? position->at(2).data<d_scalar, float>() : 0.0f
             });
+        sqf::operators::units::mark_agent(runtime, agent);
         return std::make_shared<d_object>(agent);
     }
 
@@ -1312,6 +1294,8 @@ namespace
         }
         frame f = { runtime.default_value_scope(), func->data<d_code, instruction_set>() };
         f["_this"] = this_;
+        // Lets isRemoteExecuted/remoteExecutedOwner know they run inside it.
+        f[sqf::operators::units::remote_exec_marker] = 2.0f;
         runtime.context_active().push_frame(f);
         return {};
     }
@@ -1358,10 +1342,9 @@ namespace
             return 0.0f;
         }
         // No network in this single-process VM - every object is
-        // effectively owned by the one machine running it. 2 matches the
-        // "server/creator" convention scripted code in this project's own
-        // codebase already checks for (e.g. PlayerDatabaseServer.sqf).
-        return 2.0f;
+        // effectively owned by the one machine running it (2, unless
+        // setOwner/setGroupOwner moved it; see ops_units.cpp).
+        return sqf::operators::units::owner_of(runtime, *obj->value());
     }
 
     value isplayer_object(runtime& runtime, value::cref right)

@@ -14,6 +14,7 @@
 #include "ops_events.h"
 #include "ops_ui.h"
 #include "ops_inventory.h"
+#include "ops_units.h"
 #include "ops_dummy_nular.h"
 #include "ops_dummy_unary.h"
 #include "ops_dummy_binary.h"
@@ -47,6 +48,7 @@ namespace sqf
             sqf::operators::ops_osspecific(runtime);
             sqf::operators::ops_ui(runtime);
             sqf::operators::ops_inventory(runtime);
+            sqf::operators::ops_units(runtime);
             sqf::operators::ops_dummy_nular(runtime);
             sqf::operators::ops_dummy_unary(runtime);
             sqf::operators::ops_dummy_binary(runtime);

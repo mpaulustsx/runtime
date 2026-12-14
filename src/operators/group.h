@@ -36,6 +36,8 @@ namespace sqf
                 group_storage() : m_inner(), m_id(0) {}
                 virtual ~group_storage() override {}
                 size_t push_back(std::shared_ptr<group> obj) { m_inner.push_back(obj); return ++m_id; }
+                std::vector<std::shared_ptr<group>>::iterator begin() { return m_inner.begin(); }
+                std::vector<std::shared_ptr<group>>::iterator end() { return m_inner.end(); }
                 void erase(std::shared_ptr<group> obj)
                 {
                     auto it = std::find(m_inner.begin(), m_inner.end(), obj);

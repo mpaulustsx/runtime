@@ -64,13 +64,15 @@ sqf::types::object::object(sqf::runtime::config config, bool is_vehicle) :
     m_is_vehicle(is_vehicle),
     m_varname(""),
     m_damage(0),
-    m_group(),
+    // Null d_group/d_object instead of empty shared_ptrs: every reader
+    // (side, units, crew, in, vehicle, ...) calls ->is_null() on these.
+    m_group(std::make_shared<d_group>()),
     m_position({ 0,0,0 }),
     m_velocity({ 0,0,0 }),
-    m_parent_object(),
-    m_driver(),
-    m_gunner(),
-    m_commander(),
+    m_parent_object(std::make_shared<d_object>()),
+    m_driver(std::make_shared<d_object>()),
+    m_gunner(std::make_shared<d_object>()),
+    m_commander(std::make_shared<d_object>()),
     m_soldiers(this),
     m_configuration()
 {
@@ -137,7 +139,7 @@ void sqf::types::object::destroy(::sqf::runtime::runtime& runtime)
 {
     auto& storage = runtime.storage<object_storage>();
     storage.erase(shared_from_this());
-    if (m_group)
+    if (m_group && !m_group->is_null())
     {
         m_group->value()->erase(this);
     }

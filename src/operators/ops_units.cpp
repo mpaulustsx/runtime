@@ -1536,7 +1536,10 @@ namespace
             }
             if (primary_gunner > 0 && !gunner_taken) { s.role = "gunner"; gunner_taken = true; }
             else if (primary_observer > 0 && !commander_taken) { s.role = "commander"; commander_taken = true; }
-            else { s.role = "turret"; s.person_turret = cfg_num(child, "isPersonTurret", 0) > 0; }
+            else { s.role = "turret"; }
+            // A commander seat can be an FFV turret too (Slammer UP), which
+            // allTurrets [vehicle, false] leaves out.
+            s.person_turret = cfg_num(child, "isPersonTurret", 0) > 0;
             out.push_back(s);
             auto nested = child / "Turrets";
             add_config_turrets(nested, path, out, gunner_taken, commander_taken, depth + 1);
@@ -1966,6 +1969,36 @@ namespace
         auto arr = right.data<d_array>();
         if (!arr->check_type(rt, std::array<type, 3>{ t_object(), t_string(), t_boolean() }, 1)) { return std::vector<value>{}; }
         return fullcrew_impl(rt, obj_of(arr->at(0)), arr->size() > 1 ? str_of(arr->at(1)) : "", arr->size() > 2 && bool_of(arr->at(2)));
+    }
+    // Turret paths of the vehicle's seat table (the one fullCrew reports),
+    // in seat order; the driver [-1] is never included. Without config that
+    // is the default layout's gunner [0] and commander [0,0].
+    //   allTurrets vehicle         : all turrets except FFV seats that are
+    //                                plain "turret" seats (offroad back seats)
+    //   allTurrets [vehicle, true] : every turret, FFV included
+    //   allTurrets [vehicle, false]: turrets that are not person turrets
+    value allturrets_impl(runtime& rt, const std::shared_ptr<object>& veh, std::optional<bool> include_ffv)
+    {
+        std::vector<value> out;
+        if (!veh || !veh->is_vehicle()) { return out; }
+        for (auto& s : seats_of(rt, *veh))
+        {
+            if (s.turret.empty()) { continue; }
+            if (include_ffv.has_value())
+            {
+                if (!*include_ffv && s.person_turret) { continue; }
+            }
+            else if (s.person_turret && s.role == "turret") { continue; }
+            out.push_back(path_value(s.turret));
+        }
+        return out;
+    }
+    value allturrets_object(runtime& rt, value::cref right) { return allturrets_impl(rt, obj_of(right), std::nullopt); }
+    value allturrets_array(runtime& rt, value::cref right)
+    {
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(rt, std::array<type, 2>{ t_object(), t_boolean() })) { return std::vector<value>{}; }
+        return allturrets_impl(rt, obj_of(arr->at(0)), bool_of(arr->at(1)));
     }
     value emptypositions_object_string(runtime& rt, value::cref left, value::cref right)
     {
@@ -3445,6 +3478,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "leaveVehicle", t_group(), t_object(), "The group stops using the vehicle: removed from its vehicles, its units unassigned and moved out at once.", leavevehicle_any_object));
     runtime.register_sqfop(binary(4, "addVehicle", t_group(), t_object(), "Adds the vehicle to the group's vehicles (assignedVehicles).", addvehicle_group_object));
     runtime.register_sqfop(unary("assignedVehicles", t_group(), "Returns the vehicles added to the group with addVehicle.", assignedvehicles_group));
+    runtime.register_sqfop(unary("allTurrets", t_object(), "Returns the turret paths of the vehicle (gunner, commander and other turrets, no FFV cargo seats; never the driver [-1]). Seats come from CfgVehicles Turrets when the config is known, otherwise gunner [0] and commander [0,0].", allturrets_object));
+    runtime.register_sqfop(unary("allTurrets", t_array(), "allTurrets [vehicle, includeFFV]: every turret path including person (FFV) turrets when true, only non-FFV turrets when false.", allturrets_array));
     runtime.register_sqfop(unary("fullCrew", t_object(), "Returns [[unit, role, cargoIndex, turretPath, isPersonTurret], ...] of the occupied seats. Seats come from CfgVehicles when the vehicle's config is known, otherwise driver, gunner [0], commander [0,0] and 8 cargo seats.", fullcrew_object));
     runtime.register_sqfop(unary("fullCrew", t_array(), "fullCrew [vehicle, type, includeEmpty]: seats of the role (\"\" for all), empty ones with objNull when includeEmpty.", fullcrew_array));
     runtime.register_sqfop(binary(4, "emptyPositions", t_object(), t_string(), "Returns the number of free Driver/Gunner/Commander/Cargo seats.", emptypositions_object_string));

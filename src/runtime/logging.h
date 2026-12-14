@@ -220,7 +220,10 @@ namespace logmessage {
         };
 
         class MacroNotFound : public PreprocBase {
-            static const loglevel level = loglevel::warning;
+            // Only raised by #undef of a macro that is not defined, which is
+            // well-formed (C and the Arma preprocessor both accept it silently),
+            // so it is diagnostic noise rather than a warning.
+            static const loglevel level = loglevel::verbose;
             static const size_t errorCode = 10006;
             std::string macroname;
         public:

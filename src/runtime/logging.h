@@ -2107,6 +2107,11 @@ namespace logmessage {
                     m_source(source),
                     m_message(message) {}
 
+            // Stub commands log source "NOT IMPLEMENTED" with the command
+            // name as message; loggers use these to aggregate such calls.
+            [[nodiscard]] const std::string& source() const { return m_source; }
+            [[nodiscard]] const std::string& message() const { return m_message; }
+
             [[nodiscard]] std::string formatMessage() const override;
         };
 

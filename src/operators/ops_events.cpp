@@ -2,6 +2,7 @@
 
 #include "d_group.h"
 #include "d_object.h"
+#include "d_ui.h"
 #include "../runtime/d_array.h"
 #include "../runtime/d_boolean.h"
 #include "../runtime/d_code.h"
@@ -45,6 +46,8 @@ namespace
         const void* identity = target.data().get();
         if (target.is<t_object>()) identity = target.data<d_object>()->value().get();
         else if (target.is<t_group>()) identity = target.data<d_group>()->value().get();
+        else if (target.is<t_control>() || target.is<t_display>())
+            return lower(family) + ":" + std::string(target.type().to_string()) + ":ui" + std::to_string(sqf::types::ui_identity(target));
         return lower(family) + ":" + std::string(target.type().to_string()) + ":" + pointer_key(identity);
     }
 
@@ -504,4 +507,23 @@ void sqf::operators::ops_events(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(nular("diag_allMissionEventHandlers", "Returns [eventName,count,...].", diag_all_mission_event_handlers));
     runtime.register_sqfop(unary("triggerEvent__", t_array(), trigger_description, trigger_event));
     runtime.register_sqfop(unary("sqfvm_triggerEvent", t_array(), "Alias of triggerEvent__.", trigger_event));
+}
+
+std::vector<sqf::operators::script_event_handler> sqf::operators::scripted_target_event_handlers(
+    ::sqf::runtime::runtime& runtime, const std::string& family, ::sqf::runtime::value::cref target, const std::string& event)
+{
+    std::vector<script_event_handler> result;
+    for (auto& handler : runtime.storage<event_storage>().matching(target_key(family, target), event))
+        result.push_back({ handler.code, handler.arguments, handler.id, handler.event, handler.arguments_are_this });
+    if (lower(family) == "control" || lower(family) == "display") std::reverse(result.begin(), result.end());
+    return result;
+}
+
+std::vector<sqf::operators::script_event_handler> sqf::operators::scripted_global_event_handlers(
+    ::sqf::runtime::runtime& runtime, const std::string& family, const std::string& event)
+{
+    std::vector<script_event_handler> result;
+    for (auto& handler : runtime.storage<event_storage>().matching(global_key(family), event))
+        result.push_back({ handler.code, handler.arguments, handler.id, handler.event, handler.arguments_are_this });
+    return result;
 }

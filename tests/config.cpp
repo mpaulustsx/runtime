@@ -80,3 +80,5 @@ class config_variance_tests
         };
     };
 };
+
+#include "ui_config.hpp"

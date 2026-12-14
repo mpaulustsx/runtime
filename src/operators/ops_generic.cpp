@@ -120,6 +120,8 @@ namespace
             int m_count;
         public:
             behavior_count_exit(std::shared_ptr<d_array> arr) : m_array(arr), m_index(0), m_size(arr->size()), m_count(0) {}
+            // break: the matches counted so far
+            sqf::runtime::value break_value() const override { return m_count; }
             virtual result enact(sqf::runtime::runtime& runtime, sqf::runtime::frame& frame) override
             {
                 auto res = runtime.context_active().pop_value();
@@ -750,6 +752,8 @@ namespace
             size_t m_size;
         public:
             behavior_select_exit(std::shared_ptr<d_array> arr) : m_array(arr), m_index(0), m_size(arr->size()) {}
+            // break: the elements selected so far
+            sqf::runtime::value break_value() const override { return m_out; }
             virtual result enact(sqf::runtime::runtime& runtime, sqf::runtime::frame& frame) override
             {
                 auto res = runtime.context_active().pop_value();
@@ -962,6 +966,8 @@ namespace
             size_t m_size;
         public:
             behavior_findif_exit(std::shared_ptr<d_array> arr) : m_array(arr), m_index(0), m_size(arr->size()) {}
+            // break: nothing was found
+            sqf::runtime::value break_value() const override { return -1; }
             virtual result enact(sqf::runtime::runtime& runtime, sqf::runtime::frame& frame) override
             {
                 auto res = runtime.context_active().pop_value();
@@ -1259,6 +1265,8 @@ namespace
             size_t m_size;
         public:
             behavior_apply_exit(std::shared_ptr<d_array> arr) : m_array(arr), m_index(0), m_size(arr->size()) {}
+            // break: the results of the iterations that completed
+            sqf::runtime::value break_value() const override { return m_out; }
             virtual result enact(sqf::runtime::runtime& runtime, sqf::runtime::frame& frame) override
             {
                 auto res = runtime.context_active().pop_value();

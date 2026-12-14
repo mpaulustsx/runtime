@@ -61,6 +61,12 @@ namespace sqf::runtime
             /// </summary>
             enum class loop_kind { none, loop, predicate };
             virtual loop_kind loop() const { return loop_kind::none; }
+            /// <summary>
+            /// The value a loop yields when `break` leaves it early, eg. what
+            /// count/select/apply collected so far or -1 for findIf. Plain
+            /// loops (for, forEach, while) yield nil.
+            /// </summary>
+            virtual sqf::runtime::value break_value() const { return {}; }
             behavior() = default;
         };
         enum class result

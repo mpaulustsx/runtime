@@ -103,6 +103,38 @@ namespace
         return continue_impl(runtime, right, true);
     }
 
+    // `break` pops every frame stacked on top of the innermost loop body,
+    // then the loop body frame itself, so its exit behavior never runs again
+    // and execution resumes right after the loop statement. The value
+    // returned here lands on the value stack of the frame that started the
+    // loop and becomes the loop's result (see behavior::break_value).
+    value break_(runtime& runtime)
+    {
+        auto& context = runtime.context_active();
+        size_t frames_above = 0;
+        auto it = context.frames_rbegin();
+        for (; it != context.frames_rend(); ++it, ++frames_above)
+        {
+            auto behavior = it->exit_behavior();
+            if (behavior && behavior->loop() != frame::behavior::loop_kind::none)
+            {
+                break;
+            }
+        }
+        if (it == context.frames_rend())
+        {
+            runtime.__logmsg(err::WarningMessage(context.current_frame().diag_info_from_position(), "break", "Not inside of a loop, ignored."));
+            return {};
+        }
+        for (size_t i = 0; i < frames_above; ++i)
+        {
+            pop_frame_clean(runtime);
+        }
+        auto result = context.current_frame().exit_behavior()->break_value();
+        pop_frame_clean(runtime);
+        return result;
+    }
+
     value breakto_string(runtime& runtime, value::cref right)
     {
         auto target_scope = right.data<d_string, std::string>();
@@ -1575,6 +1607,7 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     using namespace sqf::runtime::sqfop;
 
     // Control flow
+    runtime.register_sqfop(nular("break", "Leaves the innermost loop (for, forEach, while, count, select, findIf, apply, ...) at once; execution continues after the loop statement. count/select/apply then return what they collected so far, findIf -1, other loops nil. Outside of a loop it is ignored with a warning.", break_));
     runtime.register_sqfop(nular("continue", "Skips the rest of the current iteration of the innermost loop (for, forEach, while, count, select, findIf, apply, ...) and continues with the next one. Inside count/select/findIf the skipped iteration counts as false.", continue_));
     runtime.register_sqfop(unary("continueWith", t_any(), "Skips the rest of the current iteration of the innermost loop and makes the given value the result of that iteration (e.g. the element apply collects, or the condition count/select/findIf test).", continuewith_any));
     runtime.register_sqfop(unary("breakTo", t_string(), "Breaks out of all scopes nested inside the scope named via scopeName and continues execution in that named scope, right after the statement that entered the inner scopes.", breakto_string));

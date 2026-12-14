@@ -1386,11 +1386,21 @@ std::string sqf::parser::preprocessor::impl_default::instance::parse_file(::sqf:
     {
         if (string_quote != '\0')
         {
-            if (c == string_quote && fileinfo.peek() != string_quote)
+            const bool allow_write = current_file_scope().conditions.empty() || current_file_scope().conditions.back().allow_write;
+            if (c == string_quote)
             {
+                if (fileinfo.peek() == string_quote)
+                {
+                    // Doubled quote ("" or '') is an escaped quote inside the string:
+                    // consume both characters so the second one is not taken as the closing quote.
+                    fileinfo.next();
+                    if (allow_write)
+                        sstream << c << c;
+                    continue;
+                }
                 string_quote = '\0';
             }
-            if (current_file_scope().conditions.empty() || current_file_scope().conditions.back().allow_write)
+            if (allow_write)
                 sstream << c;
             continue;
         }

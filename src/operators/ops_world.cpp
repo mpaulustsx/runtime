@@ -15,6 +15,8 @@
 #include "object.h"
 #include "d_object.h"
 #include "d_location.h"
+#include "d_config.h"
+#include "ops_hashmap.h"
 
 #include <string>
 #include <string_view>
@@ -26,6 +28,9 @@
 #include <cctype>
 #include <unordered_map>
 #include <cstdio>
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
 
 namespace err = logmessage::runtime;
 using namespace sqf::runtime;
@@ -1223,6 +1228,388 @@ namespace
         if (nearest == found.end()) { return value(std::make_shared<d_location>()); }
         return value(std::make_shared<d_location>(nearest->second));
     }
+
+    // = = = = = = = = = = = = = = = = Dates = = = = = = = = = = = = = = = =
+    //
+    // Arma maps a date onto the year as (day of year + time of day) / 365:
+    // dateToNumber [2035,7,6,12,0] is 0.510959 and, as leap years have 366
+    // days, 23:59 on December 31st of a leap year is 1.00274. numberToDate
+    // inverts that (numberToDate [2008, 0.5324] is [2008,7,13,7,49]).
+
+    bool is_leap_year(int64_t year)
+    {
+        return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    }
+    int64_t days_in_year(int64_t year)
+    {
+        return is_leap_year(year) ? 366 : 365;
+    }
+    int64_t days_in_month(int64_t year, int64_t month)
+    {
+        static const int64_t days[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+        if (month == 2 && is_leap_year(year)) { return 29; }
+        return days[std::clamp<int64_t>(month, 1, 12) - 1];
+    }
+    // Reads [year, month, day, hour, minute]; hour and minute are optional.
+    std::optional<std::array<double, 5>> date_of(runtime& runtime, value::cref val)
+    {
+        auto arr = val.data<d_array>();
+        if (!arr->check_type(runtime, t_scalar(), 3, 5))
+        {
+            return {};
+        }
+        std::array<double, 5> date{ 0, 1, 1, 0, 0 };
+        for (size_t i = 0; i < arr->size(); i++)
+        {
+            date[i] = arr->at(i).data<d_scalar, float>();
+        }
+        return date;
+    }
+    double date_to_number(const std::array<double, 5>& date)
+    {
+        auto year = static_cast<int64_t>(std::floor(date[0]));
+        auto month = std::clamp<int64_t>(static_cast<int64_t>(std::floor(date[1])), 1, 12);
+        auto day = std::clamp<int64_t>(static_cast<int64_t>(std::floor(date[2])), 1, days_in_month(year, month));
+        int64_t day_of_year = day - 1;
+        for (int64_t m = 1; m < month; m++) { day_of_year += days_in_month(year, m); }
+        return (day_of_year + date[3] / 24.0 + date[4] / 1440.0) / 365.0;
+    }
+    std::array<float, 5> number_to_date(double year_in, double number)
+    {
+        auto year = static_cast<int64_t>(std::floor(year_in));
+        if (!std::isfinite(number) || std::abs(number) > 1e9)
+        {
+            return { static_cast<float>(year), 1, 1, 0, 0 };
+        }
+        constexpr int64_t minutes_per_day = 1440;
+        // The leap year pattern repeats every 400 years (146097 days).
+        constexpr int64_t minutes_per_cycle = 146097 * minutes_per_day;
+        auto minutes = static_cast<int64_t>(std::llround(number * 365.0 * minutes_per_day));
+        auto cycles = minutes / minutes_per_cycle;
+        if (minutes < 0 && minutes % minutes_per_cycle != 0) { cycles--; }
+        minutes -= cycles * minutes_per_cycle;
+        year += cycles * 400;
+        while (minutes >= days_in_year(year) * minutes_per_day)
+        {
+            minutes -= days_in_year(year) * minutes_per_day;
+            year++;
+        }
+        auto day_of_year = minutes / minutes_per_day;
+        auto minute_of_day = minutes % minutes_per_day;
+        int64_t month = 1;
+        while (month < 12 && day_of_year >= days_in_month(year, month))
+        {
+            day_of_year -= days_in_month(year, month);
+            month++;
+        }
+        return {
+            static_cast<float>(year),
+            static_cast<float>(month),
+            static_cast<float>(day_of_year + 1),
+            static_cast<float>(minute_of_day / 60),
+            static_cast<float>(minute_of_day % 60)
+        };
+    }
+    value date_to_value(const std::array<float, 5>& date)
+    {
+        return std::make_shared<d_array>(std::vector<value>{ date[0], date[1], date[2], date[3], date[4] });
+    }
+
+    value datetonumber_array(runtime& runtime, value::cref right)
+    {
+        auto date = date_of(runtime, right);
+        if (!date) { return 0.0f; }
+        return static_cast<float>(date_to_number(*date));
+    }
+    value numbertodate_array(runtime& runtime, value::cref right)
+    {
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(runtime, t_scalar(), 2))
+        {
+            return std::make_shared<d_array>();
+        }
+        return date_to_value(number_to_date(arr->at(0).data<d_scalar, float>(), arr->at(1).data<d_scalar, float>()));
+    }
+    value date_(runtime& runtime)
+    {
+        return date_to_value(runtime.storage<world_storage>().date);
+    }
+    value daytime_(runtime& runtime)
+    {
+        auto& date = runtime.storage<world_storage>().date;
+        return date[3] + date[4] / 60.0f;
+    }
+    value setdate_array(runtime& runtime, value::cref right)
+    {
+        // No mission calendar advances the date here, so it only changes
+        // through setDate. Out of range hours/minutes/days carry over like
+        // numberToDate does (e.g. 25:00 is 01:00 on the next day).
+        auto date = date_of(runtime, right);
+        if (!date) { return {}; }
+        runtime.storage<world_storage>().date = number_to_date((*date)[0], date_to_number(*date));
+        return {};
+    }
+
+    // = = = = = = = = = = = = = = = = Language = = = = = = = = = = = = = = = =
+
+    // parseSimpleArray: numbers, strings in double or single quotes (quotes
+    // escaped by doubling them), booleans, nested arrays and the nil
+    // keywords nil/null/<null>/any. Keywords are case-insensitive and
+    // whitespace is allowed anywhere between tokens.
+    class simple_array_parser
+    {
+        std::string_view m_text;
+        size_t m_pos = 0;
+        static constexpr size_t max_depth = 512;
+
+        void skip_whitespace()
+        {
+            while (m_pos < m_text.size() && std::isspace(static_cast<unsigned char>(m_text[m_pos]))) { m_pos++; }
+        }
+        bool parse_string(value& out)
+        {
+            char quote = m_text[m_pos++];
+            std::string result;
+            while (m_pos < m_text.size())
+            {
+                char c = m_text[m_pos++];
+                if (c == quote)
+                {
+                    if (m_pos < m_text.size() && m_text[m_pos] == quote)
+                    {
+                        result.push_back(quote);
+                        m_pos++;
+                        continue;
+                    }
+                    out = result;
+                    return true;
+                }
+                result.push_back(c);
+            }
+            return false;
+        }
+        bool parse_number(value& out)
+        {
+            size_t start = m_pos;
+            while (m_pos < m_text.size())
+            {
+                char c = m_text[m_pos];
+                if (std::isdigit(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E') { m_pos++; }
+                else { break; }
+            }
+            std::string token(m_text.substr(start, m_pos - start));
+            char* end = nullptr;
+            double number = std::strtod(token.c_str(), &end);
+            if (token.empty() || end != token.c_str() + token.size()) { return false; }
+            out = static_cast<float>(number);
+            return true;
+        }
+        bool parse_keyword(value& out)
+        {
+            size_t start = m_pos;
+            while (m_pos < m_text.size() && (std::isalpha(static_cast<unsigned char>(m_text[m_pos])) || m_text[m_pos] == '<' || m_text[m_pos] == '>')) { m_pos++; }
+            std::string token(m_text.substr(start, m_pos - start));
+            std::transform(token.begin(), token.end(), token.begin(), [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+            if (token == "true") { out = true; return true; }
+            if (token == "false") { out = false; return true; }
+            if (token == "nil" || token == "null" || token == "<null>" || token == "any") { out = value{}; return true; }
+            return false;
+        }
+        bool parse_value(value& out, size_t depth)
+        {
+            skip_whitespace();
+            if (m_pos >= m_text.size()) { return false; }
+            char c = m_text[m_pos];
+            if (c == '[') { return parse_array(out, depth + 1); }
+            if (c == '"' || c == '\'') { return parse_string(out); }
+            if (std::isdigit(static_cast<unsigned char>(c)) || c == '-' || c == '+' || c == '.') { return parse_number(out); }
+            return parse_keyword(out);
+        }
+        bool parse_array(value& out, size_t depth)
+        {
+            if (depth > max_depth || m_pos >= m_text.size() || m_text[m_pos] != '[') { return false; }
+            m_pos++;
+            auto arr = std::make_shared<d_array>();
+            skip_whitespace();
+            if (m_pos < m_text.size() && m_text[m_pos] == ']')
+            {
+                m_pos++;
+                out = value(arr);
+                return true;
+            }
+            while (true)
+            {
+                value element;
+                if (!parse_value(element, depth)) { return false; }
+                arr->push_back(element);
+                skip_whitespace();
+                if (m_pos >= m_text.size()) { return false; }
+                char c = m_text[m_pos++];
+                if (c == ']') { break; }
+                if (c != ',') { return false; }
+            }
+            out = value(arr);
+            return true;
+        }
+    public:
+        explicit simple_array_parser(std::string_view text) : m_text(text) {}
+        std::optional<value> parse()
+        {
+            value result;
+            skip_whitespace();
+            if (!parse_array(result, 0)) { return {}; }
+            skip_whitespace();
+            if (m_pos != m_text.size()) { return {}; }
+            return result;
+        }
+    };
+    value parsesimplearray_string(runtime& runtime, value::cref right)
+    {
+        auto text = right.data<d_string, std::string>();
+        auto result = simple_array_parser(text).parse();
+        if (!result)
+        {
+            runtime.__logmsg(err::WarningMessage(diag(runtime), "parseSimpleArray", "Input is not a simple array, returning []."));
+            return std::make_shared<d_array>();
+        }
+        return *result;
+    }
+
+    // Picks one of `count` values by weight with the VM's random generator
+    // (std::rand, as random/selectRandom). Weights <= 0 are never picked.
+    value select_weighted(runtime& runtime, size_t count, const std::function<value(size_t)>& value_at, const std::function<value(size_t)>& weight_at)
+    {
+        std::vector<double> weights;
+        double total = 0;
+        for (size_t i = 0; i < count; i++)
+        {
+            auto weight = weight_at(i);
+            if (!weight.is<t_scalar>())
+            {
+                runtime.__logmsg(err::TypeMissmatch(diag(runtime), t_scalar(), weight.type()));
+                return {};
+            }
+            double w = std::max(0.0f, weight.data<d_scalar, float>());
+            weights.push_back(w);
+            total += w;
+        }
+        if (total <= 0) { return {}; }
+        double pick = (static_cast<double>(std::rand()) / (static_cast<double>(RAND_MAX) + 1.0)) * total;
+        size_t last = 0;
+        for (size_t i = 0; i < count; i++)
+        {
+            if (weights[i] <= 0) { continue; }
+            last = i;
+            if (pick < weights[i]) { return value_at(i); }
+            pick -= weights[i];
+        }
+        return value_at(last);
+    }
+    value selectrandomweighted_array(runtime& runtime, value::cref right)
+    {
+        // [value1, weight1, value2, weight2, ...]
+        auto arr = right.data<d_array>();
+        return select_weighted(runtime, arr->size() / 2,
+            [&arr](size_t i) { return arr->at(i * 2); },
+            [&arr](size_t i) { return arr->at(i * 2 + 1); });
+    }
+    value selectrandomweighted_array_array(runtime& runtime, value::cref left, value::cref right)
+    {
+        auto values = left.data<d_array>();
+        auto weights = right.data<d_array>();
+        return select_weighted(runtime, std::min(values->size(), weights->size()),
+            [&values](size_t i) { return values->at(i); },
+            [&weights](size_t i) { return weights->at(i); });
+    }
+
+    // Seeded random numbers. Arma's generator is not documented, so these
+    // use a fixed hash (splitmix64): same input, same output, every run.
+    uint64_t mix(uint64_t x)
+    {
+        x += 0x9E3779B97F4A7C15ull;
+        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+        x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+        return x ^ (x >> 31);
+    }
+    // Uniform in [0, 1).
+    double unit_of(uint64_t hash)
+    {
+        return static_cast<double>(hash >> 11) / 9007199254740992.0;
+    }
+    value random_scalar_scalar(runtime& runtime, value::cref left, value::cref right)
+    {
+        // seed random x: [0, x], the seed truncated to an integer.
+        auto seed = static_cast<int64_t>(std::trunc(left.data<d_scalar, float>()));
+        double u = static_cast<double>(mix(static_cast<uint64_t>(seed)) >> 11) / 9007199254740991.0;
+        return static_cast<float>(u * right.data<d_scalar, float>());
+    }
+    value random_scalar_array(runtime& runtime, value::cref left, value::cref right)
+    {
+        // seed random [x, y]: value noise in [0, 1) - random values on the
+        // integer grid, smoothly interpolated in between.
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(runtime, t_scalar(), 2, 3)) { return {}; }
+        auto seed = static_cast<uint64_t>(static_cast<int64_t>(std::trunc(left.data<d_scalar, float>())));
+        double x = arr->at(0).data<d_scalar, float>();
+        double y = arr->at(1).data<d_scalar, float>();
+        double fx = std::floor(x);
+        double fy = std::floor(y);
+        auto lattice = [seed](double gx, double gy) {
+            auto ix = static_cast<uint64_t>(static_cast<int64_t>(gx));
+            auto iy = static_cast<uint64_t>(static_cast<int64_t>(gy));
+            return unit_of(mix(mix(mix(seed) ^ ix) ^ iy));
+        };
+        auto smooth = [](double t) { return t * t * (3.0 - 2.0 * t); };
+        double tx = smooth(x - fx);
+        double ty = smooth(y - fy);
+        double top = lattice(fx, fy) + (lattice(fx + 1, fy) - lattice(fx, fy)) * tx;
+        double bottom = lattice(fx, fy + 1) + (lattice(fx + 1, fy + 1) - lattice(fx, fy + 1)) * tx;
+        double result = top + (bottom - top) * ty;
+        return static_cast<float>(std::clamp(result, 0.0, std::nextafter(1.0, 0.0)));
+    }
+
+    value compilefinal_string(runtime& runtime, value::cref right)
+    {
+        // Same as compile. Final (read-only) variables are not modeled in
+        // this VM, so later assignments are not prevented.
+        auto code = right.data<d_string, std::string>();
+        auto res = runtime.parser_sqf().parse(runtime, code, runtime.context_active().current_frame().diag_info_from_position().path);
+        if (!res.has_value())
+        {
+            runtime.__runtime_error() = true;
+            return {};
+        }
+        return *res;
+    }
+    value compilefinal_any(runtime& runtime, value::cref right)
+    {
+        // compileFinal code / hashMap: the value itself (no read-only mode).
+        return right;
+    }
+
+    // = = = = = = = = = = = = = = = = World / config = = = = = = = = = = = = = = = =
+
+    value worldname_(runtime& runtime)
+    {
+        // The headless world stands in for Altis (worldSize is 15360).
+        return std::string("Altis");
+    }
+    value missionconfigfile_(runtime& runtime)
+    {
+        // There is one config tree: description.ext is loaded into it along
+        // with the game config, so this is the same root as configFile.
+        return runtime.confighost().root();
+    }
+    value configsourcemodlist_config(runtime& runtime, value::cref right)
+    {
+        // No mods are loaded in this headless engine.
+        return std::make_shared<d_array>();
+    }
+    value configsourcemod_config(runtime& runtime, value::cref right)
+    {
+        // No mods are loaded in this headless engine: "" (vanilla).
+        return std::string("");
+    }
 }
 
 void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
@@ -1354,6 +1741,29 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("className", t_location(), "Returns the location's CfgWorlds class name. Only scripted locations exist in this headless engine and they have none, so this is \"\".", classname_location));
     runtime.register_sqfop(unary("nearestLocations", t_array(), "[position, [types], radius, sortPosition]: the locations of the types (all for []) within the radius (2D), nearest to sortPosition (default: position) first. Only scripted locations (createLocation) exist in this headless engine.", nearestlocations_array));
     runtime.register_sqfop(unary("nearestLocation", t_array(), "[position, type]: the nearest location of the type (any for \"\"), or locationNull. Only scripted locations (createLocation) exist in this headless engine.", nearestlocation_array));
+
+    // Dates
+    runtime.register_sqfop(nular("date", "Returns the mission date [year, month, day, hour, minute]. No mission calendar advances it in this headless engine: it starts at [2024, 1, 1, 12, 0] and only changes through setDate.", date_));
+    runtime.register_sqfop(nular("dayTime", "Returns the time of day of the mission date in hours (hour + minute / 60).", daytime_));
+    runtime.register_sqfop(unary("setDate", t_array(), "Sets the mission date [year, month, day, hour, minute]. Out of range values carry over (e.g. hour 25 is 01:00 the next day).", setdate_array));
+    runtime.register_sqfop(unary("dateToNumber", t_array(), "Converts a date [year, month, day, hour, minute] to (day of year + time of day) / 365: 0 at January 1st 00:00, 1 at the end of a normal year, 1.00274 at the end of a leap year.", datetonumber_array));
+    runtime.register_sqfop(unary("numberToDate", t_array(), "Converts [year, number] back to a date [year, month, day, hour, minute] (rounded to the minute), the inverse of dateToNumber. Numbers outside the year carry over into the next/previous years.", numbertodate_array));
+
+    // Language
+    runtime.register_sqfop(unary("parseSimpleArray", t_string(), "Parses a string holding a simple array (numbers, strings in double or single quotes, true/false, nil/null/<null>/any and nested arrays) into an array. Invalid input gives [].", parsesimplearray_string));
+    runtime.register_sqfop(unary("selectRandomWeighted", t_array(), "[value1, weight1, value2, weight2, ...]: a random value picked by weight. Weights <= 0 are never picked; nil when no weight is positive.", selectrandomweighted_array));
+    runtime.register_sqfop(binary(4, "selectRandomWeighted", t_array(), t_array(), "values selectRandomWeighted weights: a random value picked by weight (the shorter array decides the count). Weights <= 0 are never picked; nil when no weight is positive.", selectrandomweighted_array_array));
+    runtime.register_sqfop(binary(4, "random", t_scalar(), t_scalar(), "seed random x: a number from 0 to x (both included) that only depends on the seed (truncated to an integer).", random_scalar_scalar));
+    runtime.register_sqfop(binary(4, "random", t_scalar(), t_array(), "seed random [x, y]: seeded value noise in [0, 1) at the given texture coordinates - the same seed and coordinates always give the same value.", random_scalar_array));
+    runtime.register_sqfop(unary("compileFinal", t_string(), "Compiles the expression like compile. Final (read-only) variables are not modeled in this VM, so the result can still be overwritten.", compilefinal_string));
+    runtime.register_sqfop(unary("compileFinal", t_code(), "Returns the code. Final (read-only) variables are not modeled in this VM.", compilefinal_any));
+    runtime.register_sqfop(unary("compileFinal", t_hashmap(), "Returns the hashmap. Read-only hashmaps are not modeled in this VM.", compilefinal_any));
+
+    // World and config
+    runtime.register_sqfop(nular("worldName", "Returns the name of the world. The flat headless world stands in for Altis (see worldSize).", worldname_));
+    runtime.register_sqfop(nular("missionConfigFile", "Returns the root of the mission config (description.ext). There is a single config tree here, so this is the same root as configFile.", missionconfigfile_));
+    runtime.register_sqfop(unary("configSourceModList", t_config(), "Returns the mods that modified the config class. No mods are loaded in this headless engine, so this is [].", configsourcemodlist_config));
+    runtime.register_sqfop(unary("configSourceMod", t_config(), "Returns the mod directory the config class was loaded from. No mods are loaded in this headless engine, so this is \"\" (vanilla).", configsourcemod_config));
 }
 
 bool sqf::operators::world::is_kind_of(::sqf::runtime::runtime& runtime, const ::sqf::types::object& obj, std::string_view type)

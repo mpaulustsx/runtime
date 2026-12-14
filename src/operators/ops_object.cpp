@@ -1420,19 +1420,6 @@ namespace
         return std::string("");
     }
 
-    value date_(runtime& runtime)
-    {
-        // No mission calendar is modeled in this headless engine. A fixed,
-        // deterministic value beats nil - scripted code that just wants a
-        // real 5-element date array to read fields off of gets one.
-        return std::make_shared<d_array>(std::vector<value>{ 2024.0f, 1.0f, 1.0f, 12.0f, 0.0f });
-    }
-
-    value daytime_(runtime& runtime)
-    {
-        return 12.0f;
-    }
-
     value publicvariable_string(runtime& runtime, value::cref right)
     {
         // No network in this single-process VM - there's nothing to
@@ -1983,8 +1970,6 @@ void sqf::operators::ops_object(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("uniform", t_object(), "Returns the classname of the unit's uniform, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));
     runtime.register_sqfop(unary("vest", t_object(), "Returns the classname of the unit's vest, or \"\" if it has none. No gear/inventory is simulated in this headless engine.", backpack_object));
     runtime.register_sqfop(unary("getPosATL", t_object(), "Returns the object position in format PositionATL. No terrain is loaded in this headless engine, so ATL/AGL/ASL all mean the same thing position already returns.", position_object));
-    runtime.register_sqfop(nular("date", "Returns the current in-game date as an array [year, month, day, hour, minute]. No mission calendar is modeled in this headless engine, so a fixed date is returned.", date_));
-    runtime.register_sqfop(nular("daytime", "Returns the current in-game time of day as a decimal number of hours. No mission calendar is modeled in this headless engine, so a fixed value is returned.", daytime_));
     runtime.register_sqfop(unary("publicVariable", t_string(), "Broadcasts a variable to all machines. No network exists in this single-process VM, so this is a no-op.", publicvariable_string));
     runtime.register_sqfop(binary(4, "inArea", t_array(), t_array(), "Checks whether a position is inside the given area (array-shape form: [center, a, b, angle, isRectangle]).", inarea_array_array));
     runtime.register_sqfop(binary(4, "inArea", t_object(), t_array(), "Checks whether an object's position is inside the given area (array-shape form: [center, a, b, angle, isRectangle]).", inarea_object_array));

@@ -128,6 +128,12 @@ namespace
         std::vector<knowledge_entry> knowledge;
         float score = 0;
         float rating = 0;
+        // setDestination, read back by expectedDestination
+        bool has_destination = false;
+        vec3 destination;
+        std::string planning_mode = "DoNotPlan";
+        bool force_replan = false;
+
         // setUserActionText window texts [background, foreground] per action id
         std::vector<std::pair<size_t, std::array<value, 2>>> action_window_texts;
 
@@ -1490,6 +1496,33 @@ namespace
     // argument form Arma takes and otherwise ignored.
     value order_noop_unary(runtime& rt, value::cref right) { return {}; }
     value order_noop_binary(runtime& rt, value::cref left, value::cref right) { return {}; }
+
+    // setDestination only records the request (no path planning, nothing
+    // moves); expectedDestination reads it back. Before any setDestination a
+    // unit "does not plan" towards its own position.
+    value setdestination_object_array(runtime& rt, value::cref left, value::cref right)
+    {
+        auto obj = obj_of(left);
+        if (!obj) { warn_null(rt); return {}; }
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(rt, std::array<type, 3>{ t_array(), t_string(), t_boolean() })) { return {}; }
+        auto pos = position_of(rt, arr->at(0));
+        if (!pos) { rt.__logmsg(err::ExpectedArrayTypeMissmatchWeak(diag(rt), 0, t_array(), arr->at(0).type())); return {}; }
+        auto& st = state(rt, *obj);
+        st.has_destination = true;
+        st.destination = *pos;
+        st.planning_mode = str_of(arr->at(1));
+        st.force_replan = bool_of(arr->at(2));
+        return {};
+    }
+    value expecteddestination_object(runtime& rt, value::cref right)
+    {
+        auto obj = obj_of(right);
+        if (!obj) { return std::vector<value>{ vec3_value({ 0, 0, 0 }), "DoNotPlan"s, false }; }
+        auto& st = state(rt, *obj);
+        if (!st.has_destination) { return std::vector<value>{ vec3_value(obj->position()), "DoNotPlan"s, false }; }
+        return std::vector<value>{ vec3_value(st.destination), st.planning_mode, st.force_replan };
+    }
 }
 
 namespace
@@ -3449,6 +3482,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "targetsQuery", t_object(), t_array(), "Returns [[accuracy, target, side, type, position, age], ...] for the revealed targets, [targetIgnore, side, type, position, maxAge].", targetsquery_object_array));
 
     // ------------------------------------------------------- accepted orders
+    runtime.register_sqfop(binary(4, "setDestination", t_object(), t_array(), "[position, planningMode, forceReplan]: sets the destination for the unit's path planning. Nothing plans or moves here; it is read back by expectedDestination.", setdestination_object_array));
+    runtime.register_sqfop(unary("expectedDestination", t_object(), "Returns [position, planningMode, forceReplan] as last given to setDestination, or [unit position, \"DoNotPlan\", false] before that.", expecteddestination_object));
     runtime.register_sqfop(unary("doStop", t_object(), "Orders the unit to stop. There is no AI to carry orders out; accepted and ignored.", order_noop_unary));
     runtime.register_sqfop(unary("doStop", t_array(), "Orders the units to stop. There is no AI to carry orders out; accepted and ignored.", order_noop_unary));
     for (auto name : { "doFollow", "doTarget", "doFire" })

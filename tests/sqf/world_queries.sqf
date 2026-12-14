@@ -73,14 +73,6 @@
         deleteVehicle _cargo;
         _r
     }], [true, [], true, []]],
-    ["assertEqual", ["getSpeed scales the default maximum speed", {
-        private _veh = "Box_F" createVehicle [7000, 7000, 0];
-        private _man = createAgent ["C_man_1", [7000, 7005, 0], [], 0, "NONE"];
-        private _r = [_veh getSpeed "FAST", _veh getSpeed "NORMAL", round (_veh getSpeed "SLOW"), _man getSpeed "FULL", _man getSpeed "nonsense"];
-        deleteVehicle _veh;
-        deleteVehicle _man;
-        _r
-    }], [100, 50, 20, 24, 0]],
     ["assertEqual", ["calculatePath creates an agent at the start position", {
         private _agent = calculatePath ["man", "AWARE", [10, 20, 0], [30, 40, 0]];
         private _r = [isNull _agent, getPosATL _agent];

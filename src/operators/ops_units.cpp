@@ -217,8 +217,6 @@ namespace
         std::vector<std::pair<std::string, float>> dynamic_simulation_distances = {
             { "GROUP", 500 }, { "VEHICLE", 350 }, { "EMPTYVEHICLE", 250 }, { "PROP", 50 }
         };
-        value on_each_frame;
-        value on_player_connected;
         std::vector<std::weak_ptr<object>> remains_collector;
         size_t saves = 0;
     };
@@ -837,7 +835,6 @@ namespace
         return num_of(*m, 0);
     }
     value ismultiplayersolo_(runtime& rt) { return false; }
-    value isgamepaused_(runtime& rt) { return false; }
     value briefingname_(runtime& rt) { return "SQF-VM"s; }
     value diag_fps_(runtime& rt)
     {
@@ -892,18 +889,6 @@ namespace
         return {};
     }
     value timemultiplier_(runtime& rt) { return session(rt).time_multiplier; }
-    value oneachframe_any(runtime& rt, value::cref right)
-    {
-        // Stored, never run: no frames are rendered.
-        session(rt).on_each_frame = right;
-        return {};
-    }
-    value onplayerconnected_any(runtime& rt, value::cref right)
-    {
-        // Stored, never run: no player can connect to this VM.
-        session(rt).on_player_connected = right;
-        return {};
-    }
 }
 
 namespace
@@ -3216,7 +3201,6 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(nular("isRemoteExecutedJIP", "Always false: no client can join later, so nothing runs from a JIP queue.", isremoteexecutedjip_));
     runtime.register_sqfop(nular("remoteExecutedOwner", "Machine id that sent the running remoteExec: 2 (this machine) inside remote-executed code, 0 otherwise.", remoteexecutedowner_));
     runtime.register_sqfop(nular("isMultiplayerSolo", "Always false: this is not a multiplayer session.", ismultiplayersolo_));
-    runtime.register_sqfop(nular("isGamePaused", "Always false: nothing pauses this VM.", isgamepaused_));
     runtime.register_sqfop(nular("briefingName", "Returns the mission's briefing name: always \"SQF-VM\", no mission description is loaded.", briefingname_));
     runtime.register_sqfop(nular("diag_fps", "Returns the frame rate. Nothing renders in this headless engine; a fixed 50 is returned.", diag_fps_));
     runtime.register_sqfop(nular("diag_activeSQFScripts", "Returns [scriptName, fileName, isRunning, currentLine] for every scheduled script.", diag_activesqfscripts_));
@@ -3231,10 +3215,6 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(nular("loadGame", "Loads the last save. Nothing is persisted in this VM; a no-op.", loadgame_));
     runtime.register_sqfop(unary("setTimeMultiplier", t_scalar(), "Sets the time multiplier (0.1 - 120); read back by timeMultiplier. Does not speed up the VM's clock.", settimemultiplier_scalar));
     runtime.register_sqfop(nular("timeMultiplier", "Returns the time multiplier set by setTimeMultiplier (default 1).", timemultiplier_));
-    runtime.register_sqfop(unary("onEachFrame", t_code(), "Sets the per-frame handler. Nothing renders frames in this headless engine, so it is stored but never run.", oneachframe_any));
-    runtime.register_sqfop(unary("onEachFrame", t_string(), "Sets the per-frame handler. Nothing renders frames in this headless engine, so it is stored but never run.", oneachframe_any));
-    runtime.register_sqfop(unary("onPlayerConnected", t_code(), "Sets the player-connected handler. No player can connect to this VM, so it is stored but never run.", onplayerconnected_any));
-    runtime.register_sqfop(unary("onPlayerConnected", t_string(), "Sets the player-connected handler. No player can connect to this VM, so it is stored but never run.", onplayerconnected_any));
 
     // ------------------------------------------------------------- AI state
     runtime.register_sqfop(binary(4, "setBehaviour", t_object(), t_string(), "Sets the unit's own behaviour (CARELESS, SAFE, AWARE, COMBAT, STEALTH), overriding its group's.", setbehaviour_object));
@@ -3380,8 +3360,6 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("fuel", t_object(), "Returns the fuel (0..1, vehicles start full); 0 for units.", fuel_object));
     runtime.register_sqfop(binary(4, "setFuelCargo", t_object(), t_scalar(), "Sets the fuel cargo (0..1).", setcargores_object_scalar<0>));
     runtime.register_sqfop(unary("getFuelCargo", t_object(), "Returns the fuel cargo (0..1, default 0).", getcargores_object<0>));
-    runtime.register_sqfop(binary(4, "setAmmoCargo", t_object(), t_scalar(), "Sets the ammo cargo (0..1).", setcargores_object_scalar<1>));
-    runtime.register_sqfop(unary("getAmmoCargo", t_object(), "Returns the ammo cargo (0..1, default 0).", getcargores_object<1>));
     runtime.register_sqfop(binary(4, "setRepairCargo", t_object(), t_scalar(), "Sets the repair cargo (0..1).", setcargores_object_scalar<2>));
     runtime.register_sqfop(unary("getRepairCargo", t_object(), "Returns the repair cargo (0..1, default 0).", getcargores_object<2>));
     runtime.register_sqfop(unary("canMove", t_object(), "Checks if the object can move: alive, and for vehicles no destroyed engine, for units no destroyed legs.", canmove_object));

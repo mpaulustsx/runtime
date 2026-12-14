@@ -59,20 +59,6 @@ namespace
         storage(runtime).mouse_position = { rect[0] + x * rect[2], rect[1] + y * rect[3] };
         return {};
     }
-    value positioncameratoworld_array(runtime& runtime, value::cref right)
-    {
-        // The headless camera rests at [0,0,0] AGL looking north with no
-        // tilt: camera space x (right), y (up), z (forward) maps to world
-        // x (east), z (up), y (north).
-        auto array = right.data<d_array>();
-        if (array->size() != 3) { error_array_size(runtime, 3, array->size()); return {}; }
-        float pos[3] = { 0, 0, 0 };
-        for (size_t i = 0; i < 3; ++i)
-        {
-            if (!get_number(array->at(i), pos[i])) { error_element_type(runtime, i, t_scalar(), array->at(i).type()); return {}; }
-        }
-        return std::vector<value>{ pos[0], pos[2], pos[1] };
-    }
     value worldtoscreen_array(runtime& runtime, value::cref right) { return std::vector<value>{}; }
     value screentoworld_array(runtime& runtime, value::cref right) { return std::vector<value>{ 0.0f, 0.0f, 0.0f }; }
 
@@ -411,7 +397,6 @@ void sqf::operators::ui::ops_ui_misc(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(nular("getMousePosition", "Returns the mouse position. There is no mouse in this headless engine, it rests at the screen centre [0.5, 0.5].", getmouseposition_));
     runtime.register_sqfop(unary("setMousePosition", t_array(), "Moves the mouse to a screen position [x, y] (0..1 of the screen); getMousePosition returns it afterwards.", setmouseposition_array));
     runtime.register_sqfop(binary(4, "ctrlSetMousePosition", t_control(), t_array(), "Moves the mouse to a position [x, y] relative to the control's rectangle (0..1 of its width and height); getMousePosition returns the resulting screen position.", ctrlsetmouseposition_control_array));
-    runtime.register_sqfop(unary("positionCameraToWorld", t_array(), "Converts a camera-space position [x, y (up), z (forward)] to a world AGL position. The headless camera rests at [0, 0, 0] facing north, so this returns [x, z, y].", positioncameratoworld_array));
     runtime.register_sqfop(unary("worldToScreen", t_array(), "Returns the screen position of a world position, or [] when it is not on screen. There is no camera view in this headless engine, so nothing is ever on screen and this returns [].", worldtoscreen_array));
     runtime.register_sqfop(unary("screenToWorld", t_array(), "Returns the world position under a screen position. There is no camera view in this headless engine, so this returns [0, 0, 0].", screentoworld_array));
 

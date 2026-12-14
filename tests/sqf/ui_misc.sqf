@@ -28,8 +28,8 @@
     }], [[0.5, 0.5], [0.2, 0.3], ["0.300", "0.200"], 0]],
 
     ["assertEqual", ["3D view conversions without a camera", {
-        [worldToScreen [100, 100, 0], screenToWorld [0.5, 0.5], positionCameraToWorld [1, 2, 3], positionCameraToWorld [0, 0, 1000]]
-    }], [[], [0, 0, 0], [1, 3, 2], [0, 1000, 0]]],
+        [worldToScreen [100, 100, 0], screenToWorld [0.5, 0.5]]
+    }], [[], [0, 0, 0]]],
 
     ["assertEqual", ["map world/screen conversions on the main map", {
         private _map = (findDisplay 12) displayCtrl 51;

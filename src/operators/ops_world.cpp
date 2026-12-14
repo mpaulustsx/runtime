@@ -992,30 +992,6 @@ namespace
         if (obj) { obj->detach(); }
         return {};
     }
-    value getspeed_object_string(runtime& runtime, value::cref left, value::cref right)
-    {
-        auto obj = object_of(runtime, left, false);
-        if (!obj) { return 0.0f; }
-        // No AI driving model: speeds derive from the class' config maxSpeed
-        // (km/h) when it is known, otherwise from a typical running man /
-        // car top speed, scaled per speed mode.
-        float top = is_man(runtime, *obj) ? 24.0f : 100.0f;
-        auto nav = obj->config().navigate(runtime.confighost());
-        if (!nav.empty())
-        {
-            auto max_speed = nav / "maxSpeed";
-            if (!max_speed.empty() && max_speed->value.is<t_scalar>() && max_speed->value.data<d_scalar, float>() > 0.0f)
-            {
-                top = max_speed->value.data<d_scalar, float>();
-            }
-        }
-        auto mode = right.data<d_string, std::string>();
-        if (iequals(mode, "FAST") || iequals(mode, "FULL") || iequals(mode, "AUTO")) { return top; }
-        if (iequals(mode, "NORMAL")) { return top * 0.5f; }
-        if (iequals(mode, "LIMITED")) { return top * 0.33f; }
-        if (iequals(mode, "SLOW")) { return top * 0.2f; }
-        return 0.0f;
-    }
     value calculatepath_array(runtime& runtime, value::cref right)
     {
         // [type, behaviour, from, to]. There is no road/path network to plan
@@ -1038,19 +1014,6 @@ namespace
 
     // = = = = = Map grid and polygons = = = = =
 
-    value mapgridposition_any(runtime& runtime, value::cref right)
-    {
-        auto pos = position_or_object(runtime, right);
-        if (!pos) { return std::string(""); }
-        // Six digit (100 m) grid: zero padded easting then northing.
-        auto cell = [](float coordinate) {
-            auto c = static_cast<int>(std::floor(coordinate / 100.0f));
-            return std::clamp(c, 0, 999);
-        };
-        char buffer[8];
-        std::snprintf(buffer, sizeof(buffer), "%03d%03d", cell(pos->x), cell(pos->y));
-        return std::string(buffer);
-    }
     value inpolygon_array_array(runtime& runtime, value::cref left, value::cref right)
     {
         auto point = position_of(runtime, left);
@@ -1600,11 +1563,6 @@ namespace
         // with the game config, so this is the same root as configFile.
         return runtime.confighost().root();
     }
-    value configsourcemodlist_config(runtime& runtime, value::cref right)
-    {
-        // No mods are loaded in this headless engine.
-        return std::make_shared<d_array>();
-    }
     value configsourcemod_config(runtime& runtime, value::cref right)
     {
         // No mods are loaded in this headless engine: "" (vanilla).
@@ -1720,12 +1678,9 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(nular("vehicles", "Returns all vehicles (every object that is not a man).", vehicles_));
     runtime.register_sqfop(unary("attachedObjects", t_object(), "Returns the objects attached to the object via attachTo.", attachedobjects_object));
     runtime.register_sqfop(unary("detach", t_object(), "Detaches an object attached via attachTo.", detach_object));
-    runtime.register_sqfop(binary(4, "getSpeed", t_object(), t_string(), "Returns the speed (km/h) the object moves at in the given speed mode. No AI driving model exists in this headless engine: FAST/AUTO is the class' config maxSpeed (24 for men, 100 for vehicles without one), NORMAL half of it, LIMITED a third, SLOW a fifth.", getspeed_object_string));
     runtime.register_sqfop(unary("calculatePath", t_array(), "[type, behaviour, from, to]: returns the agent that calculates the path. There is no path network in this headless engine, so the agent is created at `from` and its PathCalculated event never fires.", calculatepath_array));
 
     // Map grid and polygons
-    runtime.register_sqfop(unary("mapGridPosition", t_array(), "Returns the 6 digit (100 m) map grid of the position, e.g. [1234,5678] -> \"012056\".", mapgridposition_any));
-    runtime.register_sqfop(unary("mapGridPosition", t_object(), "Returns the 6 digit (100 m) map grid of the object's position.", mapgridposition_any));
     runtime.register_sqfop(binary(4, "inPolygon", t_array(), t_array(), "Checks whether the position is inside the 2D polygon [[x,y,z], ...].", inpolygon_array_array));
 
     // Locations
@@ -1762,7 +1717,6 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     // World and config
     runtime.register_sqfop(nular("worldName", "Returns the name of the world. The flat headless world stands in for Altis (see worldSize).", worldname_));
     runtime.register_sqfop(nular("missionConfigFile", "Returns the root of the mission config (description.ext). There is a single config tree here, so this is the same root as configFile.", missionconfigfile_));
-    runtime.register_sqfop(unary("configSourceModList", t_config(), "Returns the mods that modified the config class. No mods are loaded in this headless engine, so this is [].", configsourcemodlist_config));
     runtime.register_sqfop(unary("configSourceMod", t_config(), "Returns the mod directory the config class was loaded from. No mods are loaded in this headless engine, so this is \"\" (vanilla).", configsourcemod_config));
 }
 

@@ -7,6 +7,8 @@
 #include <sstream>
 #include <fstream>
 #include <iterator>
+#include <optional>
+#include <cctype>
 
 #ifdef DF__SQF_FILEIO__TRACE_REESOLVE
 #include <iostream>
@@ -25,10 +27,74 @@ std::istream &operator>>(std::istream &is, StringDelimiter<delimiter> &output) {
     return is;
 }
 
-inline bool file_exists(std::filesystem::path p) {
+inline bool file_exists_exact(const std::filesystem::path& p) {
     std::ifstream infile(p.string());
     return infile.good();
 }
+
+// Arma resolves file names case-insensitively (it only ever runs on file
+// systems that do). Missions and mods therefore routinely reference
+// "Templates\Factions\CUP_RUS_Police.sqf" for a file stored as
+// "CUP_RUS_POLICE.sqf". On case-sensitive file systems we emulate that: when
+// the exact path does not exist, walk it component by component and, for each
+// component that is missing, pick the directory entry that matches ignoring
+// case. Exact matches always win, so behaviour only changes where the lookup
+// would otherwise have failed.
+static std::optional<std::filesystem::path> resolve_case_insensitive(const std::filesystem::path& p) {
+    if (file_exists_exact(p)) {
+        return p;
+    }
+#if !defined(_WIN32)
+    std::error_code ec;
+    auto normal = p.lexically_normal();
+    std::filesystem::path current = normal.has_root_path() ? normal.root_path() : std::filesystem::path(".");
+    bool any = false;
+    for (auto it = normal.begin(); it != normal.end(); ++it) {
+        const auto& part = *it;
+        if (normal.has_root_path() && !any && (part == normal.root_name() || part == normal.root_directory())) {
+            continue;
+        }
+        any = true;
+        if (part.empty() || part == ".") {
+            continue;
+        }
+        if (part == "..") {
+            current = current / part;
+            continue;
+        }
+        auto exact = current / part;
+        if (std::filesystem::exists(exact, ec)) {
+            current = exact;
+            continue;
+        }
+        const auto wanted = part.string();
+        bool found = false;
+        for (std::filesystem::directory_iterator dit(current, ec), end; !ec && dit != end; dit.increment(ec)) {
+            const auto name = dit->path().filename().string();
+            if (name.size() == wanted.size() &&
+                std::equal(name.begin(), name.end(), wanted.begin(), [](char a, char b) {
+                    return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                })) {
+                current = dit->path();
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return {};
+        }
+    }
+    if (any && file_exists_exact(current)) {
+        if (!normal.has_root_path()) {
+            // Strip the leading "./" we started from to keep relative paths relative.
+            return current.lexically_normal();
+        }
+        return current;
+    }
+#endif
+    return {};
+}
+
 
 std::string sqf::fileio::impl_default::physical_to_virtual(std::filesystem::path physical) const
 {
@@ -100,8 +166,9 @@ std::optional<sqf::runtime::fileio::pathinfo> sqf::fileio::impl_default::get_inf
         auto base = std::filesystem::path(current.physical);
         auto baseDir = base.has_filename() ? base.parent_path() : base;
         auto candidate = (baseDir / virt).lexically_normal();
-        if (file_exists(candidate))
+        if (auto resolved = resolve_case_insensitive(candidate))
         {
+            candidate = *resolved;
             log(logmessage::fileio::ResolveVirtualNavigateDown(LogLocationInfo(current.physical, 0, 0), current.physical, virt, candidate.string()));
             return pathinfo{ candidate.string(), physical_to_virtual(candidate) };
         }
@@ -193,8 +260,8 @@ std::optional<sqf::runtime::fileio::pathinfo> sqf::fileio::impl_default::get_inf
         std::filesystem::path p(tmp);
         log(logmessage::fileio::ResolveVirtualTestFileExists(LogLocationInfo(current.physical, 0, 0), current.physical,
                                                              virt, p.string()));
-        if (file_exists(p)) {
-            auto actual = p.string();
+        if (auto resolved = resolve_case_insensitive(p)) {
+            auto actual = resolved->string();
             log(logmessage::fileio::ResolveVirtualFileMatched(LogLocationInfo(current.physical, 0, 0), current.physical,
                                                               virt, actual));
             return {{actual, virtFull}};

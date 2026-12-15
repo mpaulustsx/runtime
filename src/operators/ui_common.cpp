@@ -454,9 +454,18 @@ namespace sqf::operators::ui
                 {
                     if (c == '0' && m_pos + 1 < m_text.size() && (m_text[m_pos + 1] == 'x' || m_text[m_pos + 1] == 'X'))
                     {
+                        // Accumulated as a double: "0x" without digits is
+                        // malformed, and a constant too long for an integer
+                        // must not throw (std::stoll did, killing the VM).
                         size_t end = m_pos + 2;
-                        while (end < m_text.size() && std::isxdigit(static_cast<unsigned char>(m_text[end]))) { ++end; }
-                        auto v = static_cast<double>(std::stoll(m_text.substr(m_pos + 2, end - m_pos - 2), nullptr, 16));
+                        double v = 0;
+                        while (end < m_text.size() && std::isxdigit(static_cast<unsigned char>(m_text[end])))
+                        {
+                            const char digit = static_cast<char>(std::tolower(static_cast<unsigned char>(m_text[end])));
+                            v = v * 16 + (digit <= '9' ? digit - '0' : digit - 'a' + 10);
+                            ++end;
+                        }
+                        if (end == m_pos + 2) { return fail(); }
                         m_pos = end;
                         return v;
                     }

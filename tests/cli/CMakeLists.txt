@@ -68,6 +68,14 @@ add_cli_test(ui.handler_error EXIT 1
     REJECT "\\[DIAG_LOG\\] never reached"
     ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/ui_handler_error.sqf)
 
+# A malformed or over-long hex constant in a UI config number expression
+# leaves the property at its default instead of aborting the VM
+add_cli_test(ui.config_hex EXIT 0
+    STDOUT "\\[DIAG_LOG\\] \\[empty,\\[0,26,31,0\\]\\]$"
+           "\\[DIAG_LOG\\] \\[long,true\\]$"
+           "\\[DIAG_LOG\\] after$"
+    ARGS ${RUN} --fail-on-error --input-config ${CLI_SCRIPTS}/ui_config_hex.cpp -i ${CLI_SCRIPTS}/ui_config_hex.sqf)
+
 # --parse-only must not exit 0 on a parse error
 add_cli_test(parse_only.parse_error EXIT nonzero
     ARGS ${RUN} --parse-only -i ${CLI_SCRIPTS}/parse_error.sqf)

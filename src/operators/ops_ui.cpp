@@ -338,6 +338,41 @@ namespace
         return {};
     }
 
+    // ---- 3D (CT_OBJECT*) controls ----------------------------------------------
+    // The model and its scale: what ctrlSetModel/ctrlSetModelScale set (at
+    // once, there is nothing to commit), else the control's config model
+    // and, for the 3D types (CT_OBJECT, CT_OBJECT_ZOOM, CT_OBJECT_CONTAINER,
+    // CT_OBJECT_CONT_ANIM), its config scale. Nothing is rendered.
+    bool is_object_control(const ctrl_ptr& control) { return control->type >= 80 && control->type <= 83; }
+    value ctrlmodel_control(runtime& runtime, value::cref right)
+    {
+        auto control = as_ctrl(right);
+        if (!control) { return ""; }
+        if (auto it = control->extra.find("model"); it != control->extra.end()) { return it->second; }
+        std::string model;
+        if (is_object_control(control) && !control->config.is_null() && cfg_string(runtime, control->config, "model", model)) { return model; }
+        return "";
+    }
+    value ctrlsetmodel_control_string(runtime& runtime, value::cref left, value::cref right)
+    {
+        if (auto control = as_ctrl(left)) { control->extra["model"] = right.data<d_string, std::string>(); }
+        return {};
+    }
+    value ctrlmodelscale_control(runtime& runtime, value::cref right)
+    {
+        auto control = as_ctrl(right);
+        if (!control) { return 1.0f; }
+        if (auto it = control->extra.find("modelScale"); it != control->extra.end()) { return it->second; }
+        float scale = 1.0f;
+        if (is_object_control(control) && !control->config.is_null() && cfg_number(runtime, control->config, "scale", scale)) { return scale; }
+        return 1.0f;
+    }
+    value ctrlsetmodelscale_control_scalar(runtime& runtime, value::cref left, value::cref right)
+    {
+        if (auto control = as_ctrl(left)) { control->extra["modelScale"] = right.data<d_scalar, float>(); }
+        return {};
+    }
+
     // ---- shown / enabled / focus ---------------------------------------------
     value ctrlshown_impl(runtime& runtime, const ctrl_ptr& control) { return control ? control->shown : false; }
     value ctrlshow_impl(runtime& runtime, const ctrl_ptr& control, value::cref right)
@@ -603,6 +638,10 @@ void sqf::operators::ops_ui(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "ctrlSetFade", t_control(), t_scalar(), "Sets the pending fade; applied by ctrlCommit.", ctrlsetfade_control_scalar));
     runtime.register_sqfop(unary("ctrlScale", t_control(), "Returns the committed scale.", ctrlscale_control));
     runtime.register_sqfop(binary(4, "ctrlSetScale", t_control(), t_scalar(), "Sets the pending scale; applied by ctrlCommit.", ctrlsetscale_control_scalar));
+    runtime.register_sqfop(unary("ctrlModel", t_control(), "Returns the model of a 3D control: the one ctrlSetModel set, else the config model of a CT_OBJECT* control, else \"\".", ctrlmodel_control));
+    runtime.register_sqfop(binary(4, "ctrlSetModel", t_control(), t_string(), "Sets the model (p3d path) of a 3D control, at once. Kept on any control; nothing is rendered in this headless engine.", ctrlsetmodel_control_string));
+    runtime.register_sqfop(unary("ctrlModelScale", t_control(), "Returns the model scale of a 3D control: the one ctrlSetModelScale set, else the config scale of a CT_OBJECT* control, else 1.", ctrlmodelscale_control));
+    runtime.register_sqfop(binary(4, "ctrlSetModelScale", t_control(), t_scalar(), "Sets the model scale of a 3D control, at once (ctrlCommit is not needed).", ctrlsetmodelscale_control_scalar));
 
     runtime.register_sqfop(unary("ctrlShown", t_control(), "Returns whether the control is shown (ctrlShow).", unary_ctrl<ctrlshown_impl>));
     runtime.register_sqfop(unary("ctrlVisible", t_scalar(), "Returns whether the control with the given IDC in the topmost dialog is shown.", unary_idc<ctrlshown_impl>));

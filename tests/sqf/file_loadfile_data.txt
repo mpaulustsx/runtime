@@ -1,0 +1,4 @@
+// loadFile returns this file as it is:
+#define LOADFILE_MACRO 42
+LOADFILE_MACRO
+/* "quoted" text */ __FILE__

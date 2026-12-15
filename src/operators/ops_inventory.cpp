@@ -734,8 +734,9 @@ namespace
         if (index >= muzzles.size() || iequals(muzzles[index], "this")) { return weapon; }
         return muzzles[index];
     }
-    // Lowercased magazines (magazines[] + magazineWell[]) of a muzzle.
-    std::vector<std::string> muzzle_magazines(runtime& rt, const std::string& weapon, size_t index)
+    // Magazines (magazines[] + magazineWell[]) of a muzzle, spelled as the
+    // config spells them, duplicates included.
+    std::vector<std::string> muzzle_magazine_classes(runtime& rt, const std::string& weapon, size_t index)
     {
         std::vector<std::string> out;
         auto w = cfg_class(rt, "CfgWeapons", weapon);
@@ -743,7 +744,7 @@ namespace
         auto muzzles = weapon_muzzles(rt, weapon);
         if (index >= muzzles.size()) { return out; }
         auto m = iequals(muzzles[index], "this") ? w : cfg_child(rt, w, muzzles[index]);
-        for (auto& s : cfg_strings(rt, m, "magazines")) { out.push_back(lower(s)); }
+        for (auto& s : cfg_strings(rt, m, "magazines")) { out.push_back(s); }
         for (auto& well : cfg_strings(rt, m, "magazineWell"))
         {
             auto wcfg = cfg_class(rt, "CfgMagazineWells", well);
@@ -757,11 +758,18 @@ namespace
                 {
                     for (auto& e : *arr)
                     {
-                        if (auto s = e.data_try<d_string>()) { out.push_back(lower(s->value())); }
+                        if (auto s = e.data_try<d_string>()) { out.push_back(s->value()); }
                     }
                 }
             }
         }
+        return out;
+    }
+    // Lowercased magazines (magazines[] + magazineWell[]) of a muzzle.
+    std::vector<std::string> muzzle_magazines(runtime& rt, const std::string& weapon, size_t index)
+    {
+        auto out = muzzle_magazine_classes(rt, weapon, index);
+        for (auto& s : out) { s = lower(s); }
         return out;
     }
 #pragma endregion
@@ -2547,6 +2555,350 @@ namespace
     }
 #pragma endregion
 
+#pragma region compatible magazines
+    void push_unique(std::vector<std::string>& out, const std::string& cls)
+    {
+        if (std::none_of(out.begin(), out.end(), [&](const std::string& s) { return iequals(s, cls); })) { out.push_back(cls); }
+    }
+    // compatibleMagazines weapon: magazines[] and the CfgMagazineWells
+    // entries of magazineWell[] of every muzzle, in that order and without
+    // duplicates. compatibleMagazines ammo (Arma 2.22): every CfgMagazines
+    // class firing it, none for submunition or missile ammo. Config only.
+    value compatiblemagazines_string(runtime& rt, value::cref right)
+    {
+        auto cls = str_of(right);
+        std::vector<std::string> out;
+        if (!cfg_class(rt, "CfgWeapons", cls).empty())
+        {
+            auto muzzles = weapon_muzzles(rt, cls);
+            for (size_t i = 0; i < muzzles.size(); i++)
+            {
+                for (auto& m : muzzle_magazine_classes(rt, cls, i)) { push_unique(out, m); }
+            }
+            return strings_value(out);
+        }
+        auto ammo = cfg_class(rt, "CfgAmmo", cls);
+        if (ammo.empty()) { return strings_value(out); }
+        auto simulation = cfg_text(rt, ammo, "simulation");
+        if (iequals(simulation, "shotSubmunitions") || iequals(simulation, "shotMissile")) { return strings_value(out); }
+        for (auto& mag : cfg_subclasses(rt, cfg_child(rt, rt.confighost().root(), "CfgMagazines")))
+        {
+            if (iequals(cfg_text(rt, mag, "ammo"), cls)) { push_unique(out, mag->name); }
+        }
+        return strings_value(out);
+    }
+    // compatibleMagazines [weapon, muzzle]: one muzzle; "this" (or the
+    // weapon's own name) is the primary one.
+    value compatiblemagazines_array(runtime& rt, value::cref right)
+    {
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(rt, std::array<type, 2>{ t_string(), t_string() })) { return array_value({}); }
+        auto weapon = str_of(arr->at(0));
+        auto muzzle = str_of(arr->at(1));
+        auto muzzles = weapon_muzzles(rt, weapon);
+        std::vector<std::string> out;
+        for (size_t i = 0; i < muzzles.size(); i++)
+        {
+            bool primary = iequals(muzzles[i], "this");
+            if (iequals(muzzles[i], muzzle) || (primary && (iequals(muzzle, "this") || iequals(muzzle, weapon))))
+            {
+                for (auto& m : muzzle_magazine_classes(rt, weapon, i)) { push_unique(out, m); }
+                break;
+            }
+        }
+        return strings_value(out);
+    }
+#pragma endregion
+
+#pragma region artillery
+    // Artillery
+    // =========
+    // Which turret magazines are artillery ammunition: a magazine counts
+    // when a weapon of its turret loads it (a config weapon lists it in
+    // magazines[]/magazineWell[], a weapon the config does not know is taken
+    // to load every magazine of its turret) and
+    //  - its ammo has artilleryLock in CfgAmmo (what the engine keys on),
+    //    when the magazine and its ammo are in the loaded config,
+    //  - else that weapon fires artilleryLock ammo (any of its config
+    //    magazines does),
+    //  - else, with no config to ask, the weapon's or the magazine's class
+    //    name follows the artillery naming conventions (vanilla, RHS, CUP).
+    //
+    // Range: artillery fires high angle (45 degrees up to the turret's
+    // maxElev, 80 when unknown) without air friction (artilleryLock forces
+    // it off), so a fire mode with muzzle velocity v reaches from
+    // v^2 sin(2 maxElev) / g to v^2 / g, measured in 2D (there is no terrain
+    // here). v is the magazine's initSpeed (or the weapon's, a negative one
+    // scaling the magazine's) times the mode's artilleryCharge, for every
+    // entry of the muzzle's modes[]. Without an initSpeed in config the
+    // range is a fixed 50 m to 40 km band, which covers every vanilla piece
+    // from the mortar to the rocket artillery.
+    //
+    // A gun fires only while it is alive and crewed (an empty gun cannot
+    // fire, as in Arma), and only magazines with rounds left count. Units
+    // seated in a vehicle stand for their vehicle.
+    constexpr float artillery_gravity = 9.8066f;
+    constexpr float artillery_default_min_range = 50.0f;
+    constexpr float artillery_default_max_range = 40000.0f;
+    constexpr float artillery_default_max_elevation = 80.0f;
+    constexpr float artillery_pi = 3.14159265358979f;
+
+    bool artillery_name(const std::string& cls)
+    {
+        auto n = lower(cls);
+        return has_any(n, { "mortar", "howitzer", "artillery", "arty", "mlrs", "_mo_", "230mm",
+            "2b14", "2a18", "2a64", "2a65", "d30", "m119", "m252", "m284", "m777", "bm21", "bm-21" });
+    }
+    // Whether the magazine's ammo has artilleryLock; nothing when the config
+    // does not know the magazine or its ammo.
+    std::optional<bool> artillery_magazine_config(runtime& rt, const std::string& mag)
+    {
+        auto m = cfg_class(rt, "CfgMagazines", mag);
+        if (m.empty()) { return {}; }
+        auto ammo = cfg_class(rt, "CfgAmmo", cfg_text(rt, m, "ammo"));
+        if (ammo.empty()) { return {}; }
+        return cfg_number(rt, ammo, "artilleryLock").value_or(0) > 0;
+    }
+    // Whether a config weapon fires artilleryLock ammo; nothing when the
+    // config knows none of its magazines.
+    std::optional<bool> artillery_weapon_config(runtime& rt, const std::string& weapon)
+    {
+        std::optional<bool> out;
+        for (auto& mag : vehicle_weapon_magazines(rt, weapon))
+        {
+            auto known = artillery_magazine_config(rt, mag);
+            if (!known) { continue; }
+            if (*known) { return true; }
+            out = false;
+        }
+        return out;
+    }
+    struct artillery_magazine
+    {
+        turret_magazine_t* magazine;
+        const turret_weapon_t* weapon;
+    };
+    // The artillery magazines of a vehicle, each with a weapon of its turret
+    // that fires it, in magazine order.
+    std::vector<artillery_magazine> artillery_magazines(runtime& rt, inv_state& st)
+    {
+        std::vector<artillery_magazine> out;
+        for (auto& tm : st.turret_magazines)
+        {
+            auto by_magazine = artillery_magazine_config(rt, tm.mag.cls);
+            for (auto& w : st.turret_weapons)
+            {
+                if (w.turret != tm.turret) { continue; }
+                bool known = !cfg_class(rt, "CfgWeapons", w.cls).empty();
+                if (known && !contains_lower(vehicle_weapon_magazines(rt, w.cls), tm.mag.cls)) { continue; }
+                auto artillery = by_magazine;
+                if (!artillery && known) { artillery = artillery_weapon_config(rt, w.cls); }
+                if (!artillery) { artillery = artillery_name(w.cls) || artillery_name(tm.mag.cls); }
+                if (*artillery) { out.push_back({ &tm, &w }); break; }
+            }
+        }
+        return out;
+    }
+    std::shared_ptr<object> artillery_piece(const std::shared_ptr<object>& obj)
+    {
+        if (!obj) { return {}; }
+        if (!obj->is_vehicle())
+        {
+            auto vehicle = obj->parent_object();
+            if (vehicle && !vehicle->is_null()) { return vehicle->value(); }
+        }
+        return obj;
+    }
+    bool artillery_crewed(const std::shared_ptr<object>& piece)
+    {
+        if (!piece->is_vehicle()) { return piece->alive(); }
+        auto seated = [](const std::shared_ptr<d_object>& d) { return d && !d->is_null() && d->value()->alive(); };
+        if (seated(piece->driver()) || seated(piece->gunner()) || seated(piece->commander())) { return true; }
+        for (auto& s : piece->soldiers()) { if (seated(s)) { return true; } }
+        return false;
+    }
+    float artillery_max_elevation(runtime& rt, const std::shared_ptr<object>& piece, const turret_path& path)
+    {
+        if (piece->config().is_null() || path.empty() || path.front() < 0) { return artillery_default_max_elevation; }
+        auto turret = piece->config().navigate(rt.confighost());
+        for (auto index : path)
+        {
+            auto turrets = cfg_subclasses(rt, cfg_child(rt, turret, "Turrets"));
+            if (index < 0 || (size_t)index >= turrets.size()) { return artillery_default_max_elevation; }
+            turret = turrets[(size_t)index];
+        }
+        return cfg_number(rt, turret, "maxElev").value_or(artillery_default_max_elevation);
+    }
+    // Muzzle velocities of the fire modes of the weapon's muzzle loading the
+    // magazine, slowest first; empty when the config gives no initSpeed.
+    std::vector<float> artillery_speeds(runtime& rt, const std::string& weapon, const std::string& mag)
+    {
+        std::vector<float> out;
+        float speed = 0;
+        auto m = cfg_class(rt, "CfgMagazines", mag);
+        if (!m.empty()) { speed = cfg_number(rt, m, "initSpeed").value_or(0); }
+        auto w = cfg_class(rt, "CfgWeapons", weapon);
+        auto muzzle = w;
+        if (!w.empty())
+        {
+            auto muzzles = weapon_muzzles(rt, weapon);
+            for (size_t i = 0; i < muzzles.size(); i++)
+            {
+                if (!contains_lower(muzzle_magazines(rt, weapon, i), mag)) { continue; }
+                auto found = iequals(muzzles[i], "this") ? w : cfg_child(rt, w, muzzles[i]);
+                if (!found.empty()) { muzzle = found; }
+                break;
+            }
+            if (auto own = cfg_number(rt, muzzle, "initSpeed"))
+            {
+                if (*own > 0) { speed = *own; }
+                else if (*own < 0) { speed *= -*own; }
+            }
+        }
+        if (speed <= 0) { return out; }
+        std::vector<confignav> modes;
+        if (!muzzle.empty())
+        {
+            for (auto& name : cfg_strings(rt, muzzle, "modes"))
+            {
+                auto mode = iequals(name, "this") ? muzzle : cfg_child(rt, muzzle, name);
+                if (!mode.empty()) { modes.push_back(mode); }
+            }
+            if (modes.empty()) { modes.push_back(muzzle); }
+        }
+        if (modes.empty()) { out.push_back(speed); }
+        for (auto& mode : modes)
+        {
+            auto v = speed * cfg_number(rt, mode, "artilleryCharge").value_or(1.0f);
+            if (v > 0) { out.push_back(v); }
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+    // Muzzle velocity of the slowest fire mode reaching the distance, 0 for
+    // the default band; nothing when out of range.
+    std::optional<float> artillery_reach(runtime& rt, const std::shared_ptr<object>& piece, const artillery_magazine& am, float distance)
+    {
+        auto speeds = artillery_speeds(rt, am.weapon->cls, am.magazine->mag.cls);
+        if (speeds.empty())
+        {
+            if (distance >= artillery_default_min_range && distance <= artillery_default_max_range) { return 0.0f; }
+            return {};
+        }
+        auto elevation = std::clamp(artillery_max_elevation(rt, piece, am.weapon->turret), 45.0f, 89.9f);
+        auto low = std::sin(2.0f * elevation * artillery_pi / 180.0f);
+        for (auto v : speeds)
+        {
+            auto max = v * v / artillery_gravity;
+            if (distance >= max * low && distance <= max) { return v; }
+        }
+        return {};
+    }
+    // Time of flight of the high angle shot; the default band uses the
+    // velocity whose maximum range is the band's.
+    float artillery_eta(float speed, float distance)
+    {
+        auto v = speed > 0 ? speed : std::sqrt(artillery_gravity * artillery_default_max_range);
+        auto s = std::clamp(artillery_gravity * distance / (v * v), 0.0f, 1.0f);
+        auto angle = (artillery_pi - std::asin(s)) / 2.0f;
+        return 2.0f * v * std::sin(angle) / artillery_gravity;
+    }
+    struct artillery_shot
+    {
+        artillery_magazine round;
+        float speed;
+        float distance;
+    };
+    // How the piece fires the magazine (exact class name, as in Arma) at the
+    // target: the first artillery magazine of that class with rounds left
+    // whose weapon reaches; nothing when it cannot.
+    std::optional<artillery_shot> artillery_solution(runtime& rt, const std::shared_ptr<object>& piece, const std::string& mag, const std::array<float, 2>& target)
+    {
+        if (!piece || !piece->alive() || !artillery_crewed(piece)) { return {}; }
+        auto position = piece->position();
+        auto distance = std::hypot(target[0] - position.x, target[1] - position.y);
+        for (auto& am : artillery_magazines(rt, state_of(rt, piece)))
+        {
+            if (am.magazine->mag.cls != mag || am.magazine->mag.ammo <= 0) { continue; }
+            if (auto speed = artillery_reach(rt, piece, am, distance)) { return artillery_shot{ am, *speed, distance }; }
+        }
+        return {};
+    }
+    std::optional<std::array<float, 2>> artillery_target(runtime& rt, value::cref v)
+    {
+        auto arr = arr_of(v);
+        if (!arr || !arr->check_type(rt, t_scalar(), 2, 3)) { return {}; }
+        return std::array<float, 2>{ num_of(arr->at(0), 0), num_of(arr->at(1), 0) };
+    }
+    value getartilleryammo_array(runtime& rt, value::cref right)
+    {
+        std::vector<std::string> out;
+        for (auto& e : *right.data<d_array>())
+        {
+            auto piece = artillery_piece(obj_of(e));
+            if (!piece) { continue; }
+            for (auto& am : artillery_magazines(rt, state_of(rt, piece)))
+            {
+                if (am.magazine->mag.ammo > 0) { push_unique(out, am.magazine->mag.cls); }
+            }
+        }
+        return strings_value(out);
+    }
+    // pos inRangeOfArtillery [units, magazine]: true when every unit can
+    // fire the magazine at pos (so for an empty list too).
+    value inrangeofartillery_array_array(runtime& rt, value::cref left, value::cref right)
+    {
+        auto target = artillery_target(rt, left);
+        auto arr = right.data<d_array>();
+        if (!target || !arr->check_type(rt, std::array<type, 2>{ t_array(), t_string() })) { return false; }
+        auto mag = str_of(arr->at(1));
+        for (auto& e : *arr->at(0).data<d_array>())
+        {
+            if (!artillery_solution(rt, artillery_piece(obj_of(e)), mag, *target)) { return false; }
+        }
+        return true;
+    }
+    // unit doArtilleryFire [pos, magazine, rounds]: the burst is fired at
+    // once from the first magazine of that class able to reach - at most
+    // what is left in it, a mission ends when the gun has to reload, as in
+    // Arma - and a rounds count below 1 still fires one round. The gun
+    // selects the firing weapon (currentWeapon, weaponState). Nothing
+    // happens when the gun cannot reach, has no such rounds or no crew.
+    value doartilleryfire_any_array(runtime& rt, value::cref left, value::cref right)
+    {
+        std::shared_ptr<object> obj;
+        if (auto units = arr_of(left)) { obj = obj_of(elem(units, 0)); }
+        else { obj = obj_of(left); }
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(rt, std::array<type, 3>{ t_array(), t_string(), t_scalar() })) { return {}; }
+        auto target = artillery_target(rt, arr->at(0));
+        if (!target) { return {}; }
+        auto piece = artillery_piece(obj);
+        auto shot = artillery_solution(rt, piece, str_of(arr->at(1)), *target);
+        if (!shot) { return {}; }
+        auto rounds = std::max(1, (int)num_of(arr->at(2), 1));
+        auto& mag = shot->round.magazine->mag;
+        mag.ammo -= std::min(rounds, mag.ammo);
+        auto& st = state_of(rt, piece);
+        st.selected_weapon = shot->round.weapon->cls;
+        st.selected_mode.clear();
+        return {};
+    }
+    // unit getArtilleryETA [pos, magazine]: flight time of the high angle
+    // shot of the slowest fire mode reaching pos, -1 when the unit cannot
+    // fire the magazine there.
+    value getartilleryeta_object_array(runtime& rt, value::cref left, value::cref right)
+    {
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(rt, std::array<type, 2>{ t_array(), t_string() })) { return -1; }
+        auto target = artillery_target(rt, arr->at(0));
+        if (!target) { return -1; }
+        auto shot = artillery_solution(rt, artillery_piece(obj_of(left)), str_of(arr->at(1)), *target);
+        if (!shot) { return -1; }
+        return artillery_eta(shot->speed, shot->distance);
+    }
+#pragma endregion
+
 #pragma region unit setters
     value addweapon_object_string(runtime& rt, value::cref left, value::cref right)
     {
@@ -3394,6 +3746,19 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "getCompatiblePylonMagazines", t_object(), t_string(), "Returns the CfgMagazines classes whose hardpoints match the named pylon's (config only).", getcompatiblepylonmagazines_object_any));
     runtime.register_sqfop(binary(4, "getCompatiblePylonMagazines", t_string(), t_scalar(), "Returns the CfgMagazines classes whose hardpoints match the given pylon of the CfgVehicles class (config only).", getcompatiblepylonmagazines_string_any));
     runtime.register_sqfop(binary(4, "getCompatiblePylonMagazines", t_string(), t_string(), "Returns the CfgMagazines classes whose hardpoints match the named pylon of the CfgVehicles class (config only).", getcompatiblepylonmagazines_string_any));
+
+    // Compatible magazines
+    runtime.register_sqfop(unary("compatibleMagazines", t_string(), "Returns every magazine the weapon loads, in any muzzle: each muzzle's magazines[] and the CfgMagazineWells entries of its magazineWell[], without duplicates. Given a CfgAmmo class instead, every CfgMagazines class firing that ammo (none for submunition or missile ammo). Config only: [] for classes the loaded config does not have.", compatiblemagazines_string));
+    runtime.register_sqfop(unary("compatibleMagazines", t_array(), "compatibleMagazines [weapon, muzzle]: the magazines of one muzzle (\"this\" or the weapon's own name for the primary one), see the STRING variant; [] for an unknown muzzle.", compatiblemagazines_array));
+
+    // Artillery
+    const std::string arty_rule = " A turret magazine is artillery ammunition when a weapon of its turret loads it and its CfgAmmo has artilleryLock - without config for the magazine, when that weapon fires artilleryLock ammo, and without any config, when the weapon's or magazine's class name is an artillery one (mortar, howitzer, MLRS, _Mo_ shells, ...). Units seated in a vehicle stand for it.";
+    const std::string arty_range = " Range: high angle fire (45 degrees to the turret's maxElev, 80 if unknown) without air friction, so each fire mode with velocity v = initSpeed * artilleryCharge reaches v^2 sin(2 maxElev) / g to v^2 / g, in 2D; without an initSpeed in config the band is 50 m to 40 km. The gun must be alive and crewed, and the magazine (exact class name) must have rounds left.";
+    runtime.register_sqfop(unary("getArtilleryAmmo", t_array(), "Returns the magazine classes, each once, with rounds left that the given vehicles can fire as artillery." + arty_rule, getartilleryammo_array));
+    runtime.register_sqfop(binary(4, "inRangeOfArtillery", t_array(), t_array(), "pos inRangeOfArtillery [units, magazine]: true when every unit can fire the magazine at pos (so also for no units)." + arty_range + arty_rule, inrangeofartillery_array_array));
+    runtime.register_sqfop(binary(4, "doArtilleryFire", t_object(), t_array(), "unit doArtilleryFire [pos, magazine, rounds]: fires the burst at once if the unit can reach pos (see inRangeOfArtillery), taking the rounds from the first such magazine - never more than it holds, as in Arma a mission ends when the gun has to reload - and at least one round. The gun selects the firing weapon. There is no projectile or impact.", doartilleryfire_any_array));
+    runtime.register_sqfop(binary(4, "doArtilleryFire", t_array(), t_array(), "[unit, ...] doArtilleryFire [pos, magazine, rounds]: only the first unit fires, see the OBJECT variant.", doartilleryfire_any_array));
+    runtime.register_sqfop(binary(4, "getArtilleryETA", t_object(), t_array(), "unit getArtilleryETA [pos, magazine]: flight time in seconds of the high angle shot of the slowest fire mode reaching pos, -1 when the unit cannot fire the magazine there (see inRangeOfArtillery). The default 50 m to 40 km band flies at the velocity whose maximum range is 40 km.", getartilleryeta_object_array));
 
     // Loadouts
     runtime.register_sqfop(unary("getUnitLoadout", t_object(), "Returns the unit's loadout in Arma's layout: [primary, secondary, handgun, [uniform, content], [vest, content], [backpack, content], headgear, goggles, binocular, [map, gps, radio, compass, watch, NVG]] with weapons as [weapon, muzzle, pointer, optic, [magazine, ammo], [magazine2, ammo], bipod] and content entries [item, count], [container, isBackpack] (one per stored uniform/vest/backpack), [magazine, count, ammo] or [[weapon...], count].", getunitloadout_object));

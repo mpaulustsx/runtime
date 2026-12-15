@@ -52,9 +52,10 @@ namespace sqf
             float m_size_a;
             float m_size_b;
             std::string m_text;
+            std::string m_name;
 
             location(std::string type, ::sqf::runtime::vec3 pos, float a, float b) :
-                m_type(std::move(type)), m_position(pos), m_direction(0.0f), m_size_a(a), m_size_b(b), m_text()
+                m_type(std::move(type)), m_position(pos), m_direction(0.0f), m_size_a(a), m_size_b(b), m_text(), m_name()
             {
             }
         public:
@@ -85,6 +86,10 @@ namespace sqf
 
             std::string_view text() const { return m_text; }
             void text(std::string val) { m_text = std::move(val); }
+
+            // setName/name: a name kept apart from the displayed text, "" until set.
+            std::string_view name() const { return m_name; }
+            void name(std::string val) { m_name = std::move(val); }
         };
 
         class d_location : public sqf::runtime::data

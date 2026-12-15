@@ -1258,6 +1258,17 @@ namespace
         if (loc) { loc->text(right.data<d_string, std::string>()); }
         return {};
     }
+    value name_location(runtime& runtime, value::cref right)
+    {
+        auto loc = location_of(runtime, right, false);
+        return loc ? std::string(loc->name()) : std::string("");
+    }
+    value setname_location_string(runtime& runtime, value::cref left, value::cref right)
+    {
+        auto loc = location_of(runtime, left);
+        if (loc) { loc->name(right.data<d_string, std::string>()); }
+        return {};
+    }
     value settype_location_string(runtime& runtime, value::cref left, value::cref right)
     {
         auto loc = location_of(runtime, left);
@@ -1840,6 +1851,8 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "setDirection", t_location(), t_scalar(), "Sets the location's direction.", setdirection_location_scalar));
     runtime.register_sqfop(unary("text", t_location(), "Returns the location's text.", text_location));
     runtime.register_sqfop(binary(4, "setText", t_location(), t_string(), "Sets the location's text.", settext_location_string));
+    runtime.register_sqfop(unary("name", t_location(), "Returns the location's name, as setName set it (\"\" until then). Its displayed text is text.", name_location));
+    runtime.register_sqfop(binary(4, "setName", t_location(), t_string(), "Sets the location's name, read back by name.", setname_location_string));
     runtime.register_sqfop(binary(4, "setType", t_location(), t_string(), "Sets the location's type.", settype_location_string));
     runtime.register_sqfop(unary("className", t_location(), "Returns the location's CfgWorlds class name. Only scripted locations exist in this headless engine and they have none, so this is \"\".", classname_location));
     runtime.register_sqfop(unary("nearestLocations", t_array(), "[position, [types], radius, sortPosition]: the locations of the types (all for []) within the radius (2D), nearest to sortPosition (default: position) first. Only scripted locations (createLocation) exist in this headless engine.", nearestlocations_array));

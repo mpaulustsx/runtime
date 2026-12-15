@@ -123,6 +123,28 @@
     ["assertEqual", ["location getters on locationNull", {
         [size locationNull, text locationNull, direction locationNull, locationPosition locationNull, className locationNull]
     }], [[0, 0], "", 0, [0, 0, 0], ""]],
+    ["assertEqual", ["setName is read back by name, apart from text", {
+        private _loc = createLocation ["NameVillage", [10, 10, 0], 5, 6];
+        private _before = name _loc;
+        _loc setName "Pyrgos";
+        _loc setText "Kavala";
+        private _r = [_before, name _loc, text _loc];
+        deleteLocation _loc;
+        _r
+    }], ["", "Pyrgos", "Kavala"]],
+    ["assertEqual", ["name locationNull", { name locationNull }], ""],
+    ["assertEqual", ["named scripted locations as string holders (gps_core hashTable)", {
+        private _make = { params ["_name"]; private _loc = createLocation ["fakeTown", [0, 0, 0], 0, 0]; _loc setName _name; _loc };
+        private _temp = "temp" call _make;
+        private _kept = "kept" call _make;
+        {
+            if (name _x isEqualTo "temp") then { deleteLocation _x };
+        } forEach (nearestLocations [[0, 0, 0], ["fakeTown"], 1]);
+        private _left = nearestLocations [[0, 0, 0], ["fakeTown"], 1];
+        private _r = [isNull _temp, _left isEqualTo [_kept], name _kept];
+        deleteLocation _kept;
+        _r
+    }], [true, true, "kept"]],
     ["assertEqual", ["nearestLocations filters by type and radius, nearest first", {
         private _far = createLocation ["NameCity", [7090, 7000, 0], 5, 5];
         private _near = createLocation ["NameVillage", [7010, 7000, 0], 5, 5];

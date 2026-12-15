@@ -99,6 +99,20 @@
         deleteGroup _g2;
         count allGroups == _before
     }]],
+    ["assertTrue",  ["a deleted leader passes the lead on", { deleteVehicle _u; (leader _g isEqualTo _u2) && { units _g isEqualTo [_u2] } }]],
+    ["assertTrue",  ["deleting the last unit of a deleteGroupWhenEmpty group deletes it", {
+        private _g2 = createGroup west;
+        _g2 deleteGroupWhenEmpty true;
+        private _o = _g2 createUnit ["B_Soldier_F", [0,0,0], [], 0, "NONE"];
+        deleteVehicle _o;
+        isNull _g2
+    }]],
+    ["assertTrue",  ["deleting the last unit of a plain group keeps the group", {
+        private _g2 = createGroup west;
+        private _o = _g2 createUnit ["B_Soldier_F", [0,0,0], [], 0, "NONE"];
+        deleteVehicle _o;
+        !isNull _g2 && { units _g2 isEqualTo [] } && { isNull leader _g2 }
+    }]],
     ["assertTrue",  ["createGroup [side] creates a group of that side", { side createGroup [east] isEqualTo east }]],
 
     // ---- local / name

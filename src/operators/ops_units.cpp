@@ -3400,6 +3400,21 @@ namespace
 
     void on_object_destroyed(runtime& rt, object& obj)
     {
+        auto self = obj.shared_from_this();
+        // A deleted crew member leaves its seat, so crew, fullCrew, driver
+        // and the others stop listing it.
+        if (parent_of(obj)) { unseat(rt, self); }
+        // A deleted vehicle leaves its crew standing where it was.
+        auto it = store(rt).objects.find(obj.netid());
+        if (it != store(rt).objects.end() && obj.is_vehicle())
+        {
+            std::vector<std::shared_ptr<object>> seated;
+            for (auto& s : it->second.seats) { if (auto u = s.unit.lock()) { seated.push_back(u); } }
+            for (auto& u : seated) { unseat(rt, u); }
+        }
+        // A deleted unit is groupless at once: its group re-elects a leader
+        // and a deleteGroupWhenEmpty group goes when this was its last unit.
+        leave_group(rt, self);
         store(rt).objects.erase(obj.netid());
     }
 

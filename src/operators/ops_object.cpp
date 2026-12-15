@@ -810,7 +810,10 @@ namespace
         }
         for (auto& it : obj->soldiers())
         {
-            arr->push_back(value(it));
+            if (it && !it->is_null())
+            {
+                arr->push_back(value(it));
+            }
         }
         return value(arr);
     }

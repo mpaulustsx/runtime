@@ -37,6 +37,29 @@
     ["assertTrue",  ["effectiveCommander of an empty vehicle", { isNull effectiveCommander _v }]],
     ["assertTrue",  ["effectiveCommander of a unit is the unit", { effectiveCommander _u isEqualTo _u }]],
 
+    // ---- deleting crew and crewed vehicles
+    ["assertEqual", ["a deleted cargo unit leaves crew and fullCrew", {
+        _u moveInCargo _v; _u2 moveInCargo _v;
+        deleteVehicle _u;
+        [crew _v isEqualTo [_u2], count fullCrew _v]
+    }], [true, 1]],
+    ["assertEqual", ["crew of a vehicle whose crew was all deleted is empty", {
+        _u moveInCargo _v; _u2 moveInCargo _v; _u3 moveInTurret [_v, [0]];
+        deleteVehicle _u; deleteVehicle _u2; deleteVehicle _u3;
+        [crew _v, fullCrew _v, isNull gunner _v]
+    }], [[], [], true]],
+    ["assertTrue",  ["a deleted driver frees the seat for the next unit", {
+        _u moveInDriver _v; deleteVehicle _u;
+        _u2 moveInDriver _v;
+        (driver _v isEqualTo _u2) && { crew _v isEqualTo [_u2] }
+    }]],
+    ["assertTrue",  ["a deleted vehicle leaves its crew standing where it was", {
+        _u moveInDriver _v; _u2 moveInCargo _v;
+        _v setPos [300, 300, 0];
+        deleteVehicle _v;
+        (vehicle _u isEqualTo _u) && { isNull objectParent _u2 } && { (getPos _u2) isEqualTo [300, 300, 0] } && { alive _u }
+    }]],
+
     // ---- fullCrew
     ["assertEqual", ["fullCrew with empty seats", { count fullCrew [_v, "", true] }], 11],
     ["assertEqual", ["fullCrew empty seats are objNull", { (fullCrew [_v, "driver", true]) apply { [isNull (_x#0), _x#1] } }], [[true, "driver"]]],

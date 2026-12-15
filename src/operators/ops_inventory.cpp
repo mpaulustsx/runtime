@@ -1402,21 +1402,13 @@ namespace
         if (!m || m->cls.empty()) { return array_value({}); }
         return array_value({ m->cls, full ? m->capacity : m->ammo });
     }
-    // getUnitLoadout weapon entry: always 7 elements.
+    // getUnitLoadout, weaponsItems and weaponsItemsCargo weapon entry:
+    // always 7 elements, [] for a muzzle without a magazine (Arma 1.96+
+    // has the second muzzle magazine even for single muzzle weapons).
     value weapon_loadout_value(const weapon_t& w, bool full = false)
     {
         if (w.empty()) { return array_value({}); }
         return array_value({ w.cls, w.muzzle, w.pointer, w.optic, magazine_value(w.mag, full), magazine_value(w.mag2, full), w.bipod });
-    }
-    // weaponsItems / weaponsItemsCargo entry: like Arma, the second muzzle
-    // magazine element only exists for weapons with a second muzzle (or
-    // one loaded), so most entries have 6 elements, the bipod always last.
-    value weapon_items_value(runtime& rt, const weapon_t& w)
-    {
-        std::vector<value> v = { w.cls, w.muzzle, w.pointer, w.optic, magazine_value(w.mag) };
-        if (w.mag2 || weapon_muzzles(rt, w.cls).size() > 1) { v.push_back(magazine_value(w.mag2)); }
-        v.emplace_back(w.bipod);
-        return array_value(std::move(v));
     }
     value container_contents_value(const cargo_t& c, bool full)
     {
@@ -1477,7 +1469,7 @@ namespace
         return make_magazine(rt, cls, ammo.empty() ? -1 : (int)num_of(ammo, -1));
     }
     // [weapon, muzzle, pointer, optic, [mag, ammo], [mag2, ammo], bipod];
-    // the 6 element weaponsItems form is accepted as well.
+    // the 6 element form of older weaponsItems output is accepted as well.
     std::optional<weapon_t> parse_weapon(runtime& rt, value::cref v)
     {
         auto arr = arr_of(v);
@@ -1928,11 +1920,11 @@ namespace
                 weapon_t w;
                 w.cls = tw.cls;
                 if (auto* tm = vehicle_weapon_magazine(rt, st, tw.cls)) { w.mag = tm->mag; }
-                out.push_back(weapon_items_value(rt, w));
+                out.push_back(weapon_loadout_value(w));
             }
             return array_value(std::move(out));
         }
-        for (auto* w : st.weapons()) { if (!w->empty()) { out.push_back(weapon_items_value(rt, *w)); } }
+        for (auto* w : st.weapons()) { if (!w->empty()) { out.push_back(weapon_loadout_value(*w)); } }
         return array_value(std::move(out));
     }
     // map, compass, watch, radio, gps, NVG, then the binocular
@@ -2119,7 +2111,7 @@ namespace
         auto c = cargo_of(rt, right);
         if (!c) { return array_value({}); }
         std::vector<value> out;
-        for (auto& w : c->weapons) { out.push_back(weapon_items_value(rt, w)); }
+        for (auto& w : c->weapons) { out.push_back(weapon_loadout_value(w)); }
         return array_value(std::move(out));
     }
     value getitemcargo_object(runtime& rt, value::cref right)
@@ -3089,7 +3081,7 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "addWeaponItem", t_object(), t_array(), "[weapon, item, instant] or [weapon, [magazine, ammo, muzzle], instant]: adds an attachment or loads a magazine into the unit's weapon of the given class.", addweaponitem_object_array));
     runtime.register_sqfop(binary(4, "weaponAccessories", t_object(), t_string(), "Returns [muzzle, pointer, optic, bipod] of the unit's weapon of the given class ([\"\",\"\",\"\",\"\"] if it does not have it).", weaponaccessories_object_string));
     runtime.register_sqfop(unary("weapons", t_object(), "Returns the class names of the unit's weapons (primary, secondary, handgun, binocular, then Throw/Put if present), or of all of a vehicle's turret weapons.", weapons_object));
-    runtime.register_sqfop(unary("weaponsItems", t_object(), "Returns [weapon, muzzle, pointer, optic, [magazine, ammo], ([magazine2, ammo],) bipod] for each of the unit's weapons. Like in Arma the second muzzle magazine element only exists for weapons with a second muzzle (or with one loaded).", weaponsitems_object));
+    runtime.register_sqfop(unary("weaponsItems", t_object(), "Returns [weapon, muzzle, pointer, optic, [magazine, ammo], [magazine2, ammo], bipod] for each of the unit's weapons (or a vehicle's turret weapons), [] for a muzzle without a magazine. Always 7 elements, the getUnitLoadout weapon format.", weaponsitems_object));
     runtime.register_sqfop(binary(4, "selectWeapon", t_object(), t_string(), "Selects the weapon (or grenade launcher muzzle) the unit or vehicle has as its current weapon. Nothing is animated in this headless engine.", selectweapon_object_string));
     runtime.register_sqfop(binary(4, "selectWeapon", t_object(), t_array(), "[weapon, muzzle, firemode]: selects the weapon and muzzle the unit has as its current weapon.", selectweapon_object_array));
     runtime.register_sqfop(unary("currentWeapon", t_object(), "Returns the unit's selected weapon - or, when nothing (still held) was selected, its primary weapon, handgun or launcher in that order - or \"\".", currentweapon_object));
@@ -3208,7 +3200,7 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("weaponCargo", t_object(), "Returns the class names of the weapons in the object's cargo, one entry per weapon.", weaponcargo_object));
     runtime.register_sqfop(unary("backpackCargo", t_object(), "Returns the class names of the backpacks in the object's cargo, one entry per backpack.", backpackcargo_object));
     runtime.register_sqfop(unary("magazinesAmmoCargo", t_object(), "Returns [magazine, ammo] for every magazine in the object's cargo.", magazinesammocargo_object));
-    runtime.register_sqfop(unary("weaponsItemsCargo", t_object(), "Returns a weaponsItems-style entry for every weapon in the object's cargo.", weaponsitemscargo_object));
+    runtime.register_sqfop(unary("weaponsItemsCargo", t_object(), "Returns a weaponsItems entry ([weapon, muzzle, pointer, optic, [magazine, ammo], [magazine2, ammo], bipod]) for every weapon in the object's cargo.", weaponsitemscargo_object));
     runtime.register_sqfop(unary("getItemCargo", t_object(), "Returns [[class names], [counts]] of the items in the object's cargo.", getitemcargo_object));
     runtime.register_sqfop(unary("getMagazineCargo", t_object(), "Returns [[class names], [counts]] of the magazines in the object's cargo.", getmagazinecargo_object));
     runtime.register_sqfop(unary("getWeaponCargo", t_object(), "Returns [[class names], [counts]] of the weapons in the object's cargo.", getweaponcargo_object));

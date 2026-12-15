@@ -152,7 +152,12 @@ namespace sqf
             bool is_vehicle() const { return m_is_vehicle; }
             bool alive() const { return m_damage < 1; }
 
-            ::sqf::runtime::vec3 position() const { return m_position; }
+            /// <summary>
+            /// A unit seated in a vehicle (see parent_object) is where its
+            /// vehicle is, whatever moved the vehicle; its own position only
+            /// counts again once it is out.
+            /// </summary>
+            ::sqf::runtime::vec3 position() const;
             void position(::sqf::runtime::vec3 vec) { m_position = vec; }
 
             ::sqf::runtime::vec3 velocity() const { return m_velocity; }

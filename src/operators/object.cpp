@@ -78,6 +78,18 @@ sqf::types::object::object(sqf::runtime::config config, bool is_vehicle) :
 {
 }
 
+::sqf::runtime::vec3 sqf::types::object::position() const
+{
+    if (m_parent_object)
+    {
+        if (auto parent = m_parent_object->value())
+        {
+            return parent->position();
+        }
+    }
+    return m_position;
+}
+
 void sqf::types::object::driver(std::shared_ptr<d_object> val)
 {
     if (m_configuration.has_driver && (val->is_null() || !val->value()->is_vehicle()))
@@ -186,19 +198,23 @@ bool sqf::types::object::update_values_from_confighost(sqf::runtime::confighost 
 
 float sqf::types::object::distance3dsqr(std::array<float, 3> otherpos) const
 {
-    return sqf::types::distance3dsqr(std::array<float, 3> { m_position.x, m_position.y, m_position.z  }, otherpos);
+    auto pos = position();
+    return sqf::types::distance3dsqr(std::array<float, 3> { pos.x, pos.y, pos.z }, otherpos);
 }
 float sqf::types::object::distance3d(std::array<float, 3> otherpos) const
 {
-    return sqf::types::distance3d(std::array<float, 3> { m_position.x, m_position.y, m_position.z  }, otherpos);
+    auto pos = position();
+    return sqf::types::distance3d(std::array<float, 3> { pos.x, pos.y, pos.z }, otherpos);
 }
 float sqf::types::object::distance2dsqr(std::array<float, 2> otherpos) const
 {
-    return sqf::types::distance2dsqr(std::array<float, 2> { m_position.x, m_position.y  }, otherpos);
+    auto pos = position();
+    return sqf::types::distance2dsqr(std::array<float, 2> { pos.x, pos.y }, otherpos);
 }
 float sqf::types::object::distance2d(std::array<float, 2> otherpos) const
 {
-    return sqf::types::distance2d(std::array<float, 2> { m_position.x, m_position.y }, otherpos);
+    auto pos = position();
+    return sqf::types::distance2d(std::array<float, 2> { pos.x, pos.y }, otherpos);
 }
 
 #pragma endregion

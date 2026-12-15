@@ -26,6 +26,19 @@
     }]],
     ["assertTrue",  ["switching seats frees the old one", { _u moveInDriver _v; _u moveInGunner _v; isNull driver _v && { gunner _v isEqualTo _u } && { count crew _v == 1 } }]],
     ["assertTrue",  ["seated units move with the vehicle's position", { _u moveInDriver _v; getPos _u isEqualTo getPos _v }]],
+    ["assertEqual", ["seated units follow the vehicle when it is moved later", {
+        _u moveInDriver _v; _u2 moveInCargo _v;
+        _v setPos [500, 500, 0];
+        [getPos _u, getPos _u2, _u distance _v, _u2 distance2D _v, getPos leader _g]
+    }], [[500, 500, 0], [500, 500, 0], 0, 0, [500, 500, 0]]],
+    ["assertEqual", ["seated units follow setPosASL and setPosWorld of the vehicle", {
+        _u moveInGunner _v;
+        _v setPosASL [200, 100, 0];
+        private _a = getPosASL _u;
+        _v setPosWorld [300, 100, 0];
+        [_a, (getPosWorld _u) select [0, 2]]
+    }], [[200, 100, 0], [300, 100]]],
+    ["assertEqual", ["a unit getting out stands where the vehicle is now", { _u moveInDriver _v; _v setPos [500, 500, 0]; moveOut _u; getPos _u }], [500, 500, 0]],
     ["assertTrue",  ["moveOut", { _u moveInDriver _v; moveOut _u; (vehicle _u isEqualTo _u) && { isNull driver _v } && { crew _v isEqualTo [] } }]],
     ["assertTrue",  ["vehicle of a unit on foot is the unit", { vehicle _u isEqualTo _u }]],
     ["assertTrue",  ["effectiveCommander prefers commander, then gunner, then driver", {

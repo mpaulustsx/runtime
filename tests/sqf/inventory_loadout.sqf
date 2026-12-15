@@ -137,6 +137,30 @@ inv_empty = [[], [], [], [], [], [], "", "", [], ["", "", "", "", "", ""]];
         _u setUnitLoadout _l;
         [getUnitLoadout _u isEqualTo _l, backpackItems _u, weapons _u]
     }, [true, ["Toolkit", "arifle_MX_F", "launch_NLAW_F", "launch_NLAW_F", "30Rnd_65x39_caseless_mag", "30Rnd_65x39_caseless_mag"], []]],
+    // containers stored in a container: [container, isBackpack], one entry each (the BIKI example)
+    ["assertEqual", {
+        private _l = +inv_empty;
+        _l set [5, ["B_Carryall_ocamo", [["B_Carryall_khk", true], ["rhs_sidor", true], ["U_B_CombatUniform_mcam", false], ["U_B_CombatUniform_mcam", false]]]];
+        private _u = call inv_fnc_newUnit;
+        _u setUnitLoadout _l;
+        private _bc = backpackContainer _u;
+        [backpackCargo _bc, itemCargo _bc, (everyContainer _bc) apply { _x select 0 }, (getUnitLoadout _u) select 5]
+    }, [
+        ["B_Carryall_khk", "rhs_sidor"],
+        ["U_B_CombatUniform_mcam", "U_B_CombatUniform_mcam"],
+        ["B_Carryall_khk", "rhs_sidor", "U_B_CombatUniform_mcam", "U_B_CombatUniform_mcam"],
+        ["B_Carryall_ocamo", [["B_Carryall_khk", true], ["rhs_sidor", true], ["U_B_CombatUniform_mcam", false], ["U_B_CombatUniform_mcam", false]]]
+    ]],
+    // containers added to a worn container come out the same way, after the items
+    ["assertEqual", {
+        private _u = call inv_fnc_newUnit;
+        _u addBackpack "B_Carryall_ocamo";
+        (backpackContainer _u) addItemCargoGlobal ["FirstAidKit", 2];
+        (backpackContainer _u) addBackpackCargoGlobal ["B_AssaultPack_mcamo", 1];
+        (backpackContainer _u) addItemCargoGlobal ["V_PlateCarrier1_rgr", 1];
+        (backpackContainer _u) addMagazineCargoGlobal ["30Rnd_65x39_caseless_mag", 1];
+        (getUnitLoadout _u) select 5
+    }, ["B_Carryall_ocamo", [["FirstAidKit", 2], ["B_AssaultPack_mcamo", true], ["V_PlateCarrier1_rgr", false], ["30Rnd_65x39_caseless_mag", 1, 30]]]],
     // a loadout picked at random from a list, the way mission scripts do it
     ["assertEqual", {
         private _u = call inv_fnc_newUnit;

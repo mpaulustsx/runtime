@@ -1439,13 +1439,17 @@ namespace
         if (w.empty()) { return array_value({}); }
         return array_value({ w.cls, w.muzzle, w.pointer, w.optic, magazine_value(w.mag, full), magazine_value(w.mag2, full), w.bipod });
     }
+    // Container contents of the loadout array: [item, count],
+    // [container, isBackpack] once per stored uniform/vest/backpack (their
+    // own content is not part of it), [magazine, count, ammo], then
+    // [[weapon, ...], count].
     value container_contents_value(const cargo_t& c, bool full)
     {
         std::vector<value> out;
         grouped items;
         for (const auto& it : c.items) { items.add(it.first, it.second); }
-        for (const auto& ct : c.containers) { items.add(ct.cls); }
         for (size_t i = 0; i < items.names.size(); i++) { out.push_back(array_value({ items.names[i], items.counts[i] })); }
+        for (const auto& ct : c.containers) { out.push_back(array_value({ ct.cls, ct.backpack })); }
         // magazines grouped by class and ammo count
         std::vector<std::pair<magazine_t, int>> mags;
         for (const auto& m : c.magazines)
@@ -1540,6 +1544,13 @@ namespace
             }
             auto cls = str_of(first);
             if (cls.empty()) { continue; }
+            // [container, isBackpack]: one backpack (CfgVehicles) or
+            // uniform/vest (CfgWeapons)
+            if (count_v.is<t_boolean>())
+            {
+                cargo_add_routed(rt, c, cls, 1, bool_of(count_v, false) ? route::backpack : route::container);
+                continue;
+            }
             auto third = elem(e, 2);
             if (third.is<t_scalar>()) { cargo_add_routed(rt, c, cls, count, route::magazine, (int)num_of(third, -1)); }
             else if (third.is<t_boolean>() && bool_of(third, false)) { cargo_add_routed(rt, c, cls, count, route::backpack); }
@@ -3287,7 +3298,7 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "getCompatiblePylonMagazines", t_string(), t_string(), "Returns the CfgMagazines classes whose hardpoints match the named pylon of the CfgVehicles class (config only).", getcompatiblepylonmagazines_string_any));
 
     // Loadouts
-    runtime.register_sqfop(unary("getUnitLoadout", t_object(), "Returns the unit's loadout in Arma's layout: [primary, secondary, handgun, [uniform, content], [vest, content], [backpack, content], headgear, goggles, binocular, [map, gps, radio, compass, watch, NVG]] with weapons as [weapon, muzzle, pointer, optic, [magazine, ammo], [magazine2, ammo], bipod] and content entries [item, count], [magazine, count, ammo] or [[weapon...], count].", getunitloadout_object));
+    runtime.register_sqfop(unary("getUnitLoadout", t_object(), "Returns the unit's loadout in Arma's layout: [primary, secondary, handgun, [uniform, content], [vest, content], [backpack, content], headgear, goggles, binocular, [map, gps, radio, compass, watch, NVG]] with weapons as [weapon, muzzle, pointer, optic, [magazine, ammo], [magazine2, ammo], bipod] and content entries [item, count], [container, isBackpack] (one per stored uniform/vest/backpack), [magazine, count, ammo] or [[weapon...], count].", getunitloadout_object));
     runtime.register_sqfop(unary("getUnitLoadout", t_array(), "[unit, fullMagazines]: getUnitLoadout, with magazines reported full when fullMagazines is true.", getunitloadout_array));
     runtime.register_sqfop(unary("getUnitLoadout", t_string(), "Returns the default loadout of a CfgVehicles unit class (config only, [] without one).", getunitloadout_string));
     runtime.register_sqfop(unary("getUnitLoadout", t_config(), "Returns the default loadout of a CfgVehicles unit config class.", getunitloadout_config));

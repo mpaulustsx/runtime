@@ -133,6 +133,12 @@ add_cli_test(units.placement_radius EXIT 0
     STDOUT "\\[DIAG_LOG\\] \\[placed,true,true,true,true\\]$"
     ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/placement_radius.sqf)
 
+# getVariable/setVariable on a group used to cast the right operand to a
+# group and kill the VM with SIGSEGV.
+add_cli_test(groups.variables EXIT 0
+    STDOUT "\\[DIAG_LOG\\] \\[group variables,5,x,2,true\\]$"
+    ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/group_variables.sqf)
+
 # lockWP and enableGunLights: every valid form runs without a warning (they
 # used to hit the NOT IMPLEMENTED stub), objNull, grpNull, groupless units
 # and unknown modes are a warning each.

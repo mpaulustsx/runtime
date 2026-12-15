@@ -156,7 +156,9 @@ namespace
     }
     value getVariable_group_string(runtime& runtime, value::cref left, value::cref right)
     {
-        auto grp = right.data<d_group>();
+        // The group is the left operand (reading it from the right one
+        // cast the string/array to a group and crashed).
+        auto grp = left.data<d_group>();
         if (grp->is_null())
         {
             runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
@@ -175,7 +177,9 @@ namespace
     }
     value getVariable_group_array(runtime& runtime, value::cref left, value::cref right)
     {
-        auto grp = right.data<d_group>();
+        // The group is the left operand (reading it from the right one
+        // cast the string/array to a group and crashed).
+        auto grp = left.data<d_group>();
         if (grp->is_null())
         {
             runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
@@ -206,7 +210,9 @@ namespace
     }
     value setVariable_group_array(runtime& runtime, value::cref left, value::cref right)
     {
-        auto grp = right.data<d_group>();
+        // The group is the left operand (reading it from the right one
+        // cast the string/array to a group and crashed).
+        auto grp = left.data<d_group>();
         if (grp->is_null())
         {
             runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));

@@ -46,7 +46,8 @@ using namespace std::string_literals;
 // accepted and recorded but have no further effect. Per-object and per-group
 // state lives in units_storage below, keyed by netid (netids are never reused),
 // so the shared object/group classes only gained small accessors (object::
-// set_crew/parent_object setter, group_storage iteration).
+// set_crew/parent_object setter, group_storage iteration) and destroy
+// listeners, through which a deleted object's or group's state is erased.
 // = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = =
 
 namespace
@@ -415,6 +416,15 @@ namespace
     {
         for (auto it : list) { if (s == it) { return true; } }
         return false;
+    }
+
+    /// <summary>
+    /// Drops the entries of deleted objects from a list of weak references,
+    /// so lists that only ever grow by script calls stay bounded.
+    /// </summary>
+    void prune_expired(std::vector<std::weak_ptr<object>>& list)
+    {
+        list.erase(std::remove_if(list.begin(), list.end(), [](const std::weak_ptr<object>& w) { return w.expired(); }), list.end());
     }
 
     // --------------------------------------------------------- group helpers
@@ -1330,7 +1340,13 @@ namespace
     void reveal_to(std::vector<knowledge_entry>& list, const std::shared_ptr<object>& target, float value, float now)
     {
         auto it = std::find_if(list.begin(), list.end(), [&](const knowledge_entry& k) { return k.target.lock() == target; });
-        if (it == list.end()) { list.push_back({ target, value, now }); return; }
+        if (it == list.end())
+        {
+            // Knowledge of deleted targets is never read again.
+            list.erase(std::remove_if(list.begin(), list.end(), [](const knowledge_entry& k) { return k.target.expired(); }), list.end());
+            list.push_back({ target, value, now });
+            return;
+        }
         it->knows_about = std::max(it->knows_about, value);
         it->last_seen = now;
     }
@@ -1956,6 +1972,7 @@ namespace
         auto veh = obj_of(right);
         if (!grp || !veh) { warn_null(rt); return {}; }
         auto& vehicles = state(rt, *grp).vehicles;
+        prune_expired(vehicles);
         if (std::find_if(vehicles.begin(), vehicles.end(), [&](const auto& w) { return w.lock() == veh; }) == vehicles.end()) { vehicles.push_back(veh); }
         return {};
     }
@@ -2902,6 +2919,7 @@ namespace
         auto arr = right.data<d_array>();
         if (arr->size() < 1 || !arr->at(0).is<t_array>()) { rt.__logmsg(err::ExpectedArrayTypeMissmatchWeak(diag(rt), 0, t_array(), arr->size() < 1 ? type(t_nothing()) : arr->at(0).type())); return {}; }
         auto& list = state(rt, *curator).curator_editable;
+        prune_expired(list);
         for (auto& o : objects_of(arr->at(0)))
         {
             if (std::find_if(list.begin(), list.end(), [&](const auto& w) { return w.lock() == o; }) == list.end()) { list.push_back(o); }
@@ -2944,6 +2962,7 @@ namespace
     {
         // Stored only: the garbage collector never runs in this VM.
         auto& list = session(rt).remains_collector;
+        prune_expired(list);
         for (auto& o : objects_of(right)) { list.push_back(o); }
         return {};
     }
@@ -3370,10 +3389,33 @@ namespace
     }
 }
 
+namespace
+{
+    // ============================================================ deletion
+    //
+    // object::destroy and group::destroy call these while the object/group
+    // is still alive. Its state is erased here: netids are never reused, so
+    // it could never be read again and would only pile up across spawn and
+    // despawn cycles.
+
+    void on_object_destroyed(runtime& rt, object& obj)
+    {
+        store(rt).objects.erase(obj.netid());
+    }
+
+    void on_group_destroyed(runtime& rt, group& grp)
+    {
+        store(rt).groups.erase(grp.netid());
+    }
+}
+
 void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
 {
     using namespace sqf::runtime::sqfop;
     using sqf::runtime::t_config;
+
+    runtime.storage<object::object_storage>().on_destroy(on_object_destroyed);
+    runtime.storage<group::group_storage>().on_destroy(on_group_destroyed);
 
     // ---------------------------------------------------------- groups & units
     runtime.register_sqfop(unary("group", t_object(), "Returns the group of a unit (for a vehicle: the group of its effective commander). grpNull for objNull and for objects without a group.", group_object));

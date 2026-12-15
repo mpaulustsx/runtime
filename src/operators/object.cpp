@@ -138,7 +138,12 @@ std::shared_ptr<sqf::types::object> sqf::types::object::create(::sqf::runtime::r
 void sqf::types::object::destroy(::sqf::runtime::runtime& runtime)
 {
     auto& storage = runtime.storage<object_storage>();
-    storage.erase(shared_from_this());
+    auto self = shared_from_this();
+    for (auto& listener : storage.destroy_listeners())
+    {
+        listener(runtime, *this);
+    }
+    storage.erase(self);
     if (m_group && !m_group->is_null())
     {
         m_group->value()->erase(this);

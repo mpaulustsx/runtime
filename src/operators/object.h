@@ -14,6 +14,7 @@
 #include <set>
 #include <utility>
 #include <optional>
+#include <functional>
 
 namespace sqf
 {
@@ -30,10 +31,18 @@ namespace sqf
         public:
             class object_storage : public sqf::runtime::runtime::datastorage
             {
+            public:
+                /// <summary>
+                /// Called by object::destroy while the object is still alive and
+                /// stored, so side tables keyed by netid (eg. ops_units.cpp) can
+                /// drop its state; netids are never reused.
+                /// </summary>
+                using destroy_listener = std::function<void(::sqf::runtime::runtime&, object&)>;
             private:
                 std::vector<std::shared_ptr<object>> m_inner;
                 size_t m_id;
                 std::shared_ptr<object> m_player;
+                std::vector<destroy_listener> m_destroy_listeners;
             public:
                 object_storage() : m_inner(), m_id(0) {}
                 virtual ~object_storage() override {}
@@ -43,6 +52,8 @@ namespace sqf
                 std::vector<std::shared_ptr<object>>::iterator end() { return m_inner.end(); }
                 std::shared_ptr<object> player() { return m_player; }
                 void player(std::shared_ptr<object> obj) { m_player = obj; }
+                void on_destroy(destroy_listener listener) { m_destroy_listeners.push_back(std::move(listener)); }
+                const std::vector<destroy_listener>& destroy_listeners() const { return m_destroy_listeners; }
             };
             struct configuration_
             {

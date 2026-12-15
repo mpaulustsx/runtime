@@ -13,6 +13,7 @@
 #include <array>
 #include <vector>
 #include <algorithm>
+#include <functional>
 
 namespace sqf
 {
@@ -29,9 +30,17 @@ namespace sqf
         public:
             class group_storage : public sqf::runtime::runtime::datastorage
             {
+            public:
+                /// <summary>
+                /// Called by group::destroy while the group is still alive and
+                /// stored, so side tables keyed by netid (eg. ops_units.cpp) can
+                /// drop its state; netids are never reused.
+                /// </summary>
+                using destroy_listener = std::function<void(::sqf::runtime::runtime&, group&)>;
             private:
                 std::vector<std::shared_ptr<group>> m_inner;
                 size_t m_id;
+                std::vector<destroy_listener> m_destroy_listeners;
             public:
                 group_storage() : m_inner(), m_id(0) {}
                 virtual ~group_storage() override {}
@@ -47,6 +56,8 @@ namespace sqf
                         m_inner.pop_back();
                     }
                 }
+                void on_destroy(destroy_listener listener) { m_destroy_listeners.push_back(std::move(listener)); }
+                const std::vector<destroy_listener>& destroy_listeners() const { return m_destroy_listeners; }
             };
             using iterator = std::vector<std::shared_ptr<sqf::types::d_object>>::iterator;
             using const_iterator = std::vector<std::shared_ptr<sqf::types::d_object>>::const_iterator;

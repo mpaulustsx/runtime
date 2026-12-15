@@ -354,11 +354,19 @@ namespace
         }
         return false;
     }
-    // Type filter used by nearObjects/nearEntities/entities: isKindOf
-    // semantics when the object's class is known to the loaded config. An
-    // object whose class is not in the config (no CfgVehicles loaded, or
-    // classname checks disabled) only matches its own type name. "" and
-    // "All" (the root of every CfgVehicles class) match everything.
+    // Type filter used by nearObjects/nearEntities/entities/isKindOf:
+    // isKindOf semantics when the object's class is known to the loaded
+    // config. "" and "All" (the root of every CfgVehicles class) match
+    // everything.
+    //
+    // An object whose class is not in the config (no CfgVehicles loaded,
+    // or classname checks disabled) matches its own class name and the
+    // ancestors every object of its kind shares in Arma's CfgVehicles:
+    // a unit (createUnit/createAgent/player) is a CAManBase, Man, Land
+    // and AllVehicles; anything else (createVehicle, ...) is taken to be
+    // a vehicle, an AllVehicles. Branch classes (Car, Tank, Air, ThingX,
+    // House, ...) need the config: guessing them would send scripts down
+    // the wrong branch of an `isKindOf "Car"` / `isKindOf "Air"` chain.
     bool object_kind_of(runtime& runtime, const object& obj, std::string_view type)
     {
         if (type.empty() || iequals(type, "All")) { return true; }
@@ -367,13 +375,12 @@ namespace
         {
             return config_kind_of(runtime, conf, type);
         }
-        // Without config (classname check off) only the class name is
-        // known. Units (createUnit/createAgent/player) still are men.
-        if (iequals(type, "CAManBase") || iequals(type, "Man"))
+        if (iequals(obj.type_name(), type) || iequals(type, "AllVehicles")) { return true; }
+        if (!obj.is_vehicle())
         {
-            return !obj.is_vehicle() || iequals(conf.name(), type);
+            return iequals(type, "CAManBase") || iequals(type, "Man") || iequals(type, "Land");
         }
-        return iequals(conf.name(), type);
+        return false;
     }
     bool object_kind_of_any(runtime& runtime, const object& obj, const std::vector<std::string>& types)
     {

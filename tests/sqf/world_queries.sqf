@@ -1,7 +1,61 @@
 // Object and location queries on the headless world. Objects created here
 // have no config (the classname check is off), so type filters only know
-// "", "All", the unit fallback "Man"/"CAManBase" and the class name.
+// "", "All", "AllVehicles", the class name and the unit fallback
+// "Man"/"CAManBase"/"Land".
 [
+    ["assertEqual", ["objects created without config keep their class name", {
+        private _truck = "B_Truck_01_transport_F" createVehicle [7000, 7000, 0];
+        private _unit = (createGroup west) createUnit ["B_Soldier_F", [7001, 7000, 0], [], 0, "NONE"];
+        private _agent = createAgent ["C_man_1", [7002, 7000, 0], [], 0, "NONE"];
+        private _simple = createSimpleObject ["Land_Wall_F", [7003, 7000, 0]];
+        private _old = "B_MRAP_01_F" createVehicle [7004, 7000, 0];
+        private _r = [
+            typeOf _truck, typeOf _unit, typeOf _agent, typeOf _simple, typeOf _old,
+            ((str _truck) find "B_Truck_01_transport_F") > 0
+        ];
+        { deleteVehicle _x } forEach [_truck, _unit, _agent, _simple, _old];
+        _r
+    }], ["B_Truck_01_transport_F", "B_Soldier_F", "C_man_1", "Land_Wall_F", "B_MRAP_01_F", true]],
+    ["assertEqual", ["type filters match the class name and AllVehicles without config", {
+        private _truck = "B_Truck_01_transport_F" createVehicle [7000, 7000, 0];
+        private _unit = (createGroup west) createUnit ["B_Soldier_F", [7001, 7000, 0], [], 0, "NONE"];
+        private _r = [
+            nearestObjects [[7000, 7000, 0], ["B_Truck_01_transport_F"], 5] isEqualTo [_truck],
+            nearestObjects [[7000, 7000, 0], ["b_truck_01_transport_f"], 5] isEqualTo [_truck],
+            nearestObjects [[7000, 7000, 0], ["allVehicles", "ThingX"], 5, true] isEqualTo [_truck, _unit],
+            ([7000, 7000, 0] nearObjects ["AllVehicles", 14]) isEqualTo [_truck, _unit],
+            nearestObject [[7000, 7000, 0], "B_Truck_01_transport_F"] isEqualTo _truck,
+            ([7000, 7000, 0] nearEntities ["Land", 5]) isEqualTo [_unit],
+            ([7000, 7000, 0] nearEntities ["B_Soldier_F", 5]) isEqualTo [_unit],
+            _truck in entities "B_Truck_01_transport_F",
+            ([7000, 7000, 0] nearEntities [["Car", "Tank", "Air", "Ship"], 5]) isEqualTo []
+        ];
+        deleteVehicle _truck;
+        deleteVehicle _unit;
+        _r
+    }], [true, true, true, true, true, true, true, true, true]],
+    ["assertEqual", ["isKindOf without config agrees with the type filters", {
+        private _truck = "B_Truck_01_transport_F" createVehicle [7000, 7000, 0];
+        private _unit = (createGroup west) createUnit ["B_Soldier_F", [7001, 7000, 0], [], 0, "NONE"];
+        private _r = [
+            _truck isKindOf "B_Truck_01_transport_F",
+            _truck isKindOf "b_truck_01_transport_f",
+            _truck isKindOf "AllVehicles",
+            _truck isKindOf "All",
+            _truck isKindOf "Car",
+            _truck isKindOf "Man",
+            _unit isKindOf "B_Soldier_F",
+            _unit isKindOf "CAManBase",
+            _unit isKindOf "Man",
+            _unit isKindOf "Land",
+            _unit isKindOf "AllVehicles",
+            _unit isKindOf "Car",
+            objNull isKindOf "Man"
+        ];
+        deleteVehicle _truck;
+        deleteVehicle _unit;
+        _r
+    }], [true, true, true, true, false, false, true, true, true, true, true, false, false]],
     ["assertEqual", ["nearObjects with a radius returns the objects sorted by distance", {
         private _a = "Box_F" createVehicle [7000, 7000, 0];
         private _b = "Box_F" createVehicle [7010, 7000, 0];

@@ -1565,7 +1565,7 @@ namespace
             auto ts = side_enum_of(rt, t);
             if (side.has_value() && ts != *side) { continue; }
             if (max_age > 0 && now - k.last_seen > max_age) { continue; }
-            out.push_back(std::vector<value>{ k.knows_about / 4.0f, obj_value(t), std::make_shared<d_side>(ts), std::string(t->config().name()), vec3_value(t->position()), now - k.last_seen });
+            out.push_back(std::vector<value>{ k.knows_about / 4.0f, obj_value(t), std::make_shared<d_side>(ts), t->type_name(), vec3_value(t->position()), now - k.last_seen });
         }
         return out;
     }
@@ -2667,7 +2667,7 @@ namespace
             auto entry = cfg / str_of(arr->at(0));
             if (!entry.empty()) { conf = *entry; }
         }
-        auto obj = object::create(rt, conf, true);
+        auto obj = object::create(rt, conf, true, str_of(arr->at(0)));
         obj->position(*pos);
         auto& st = state(rt, *obj);
         st.simple_object = true;
@@ -3057,7 +3057,7 @@ namespace
             auto entry = cfg / str_of(arr->at(0));
             if (!entry.empty()) { conf = *entry; }
         }
-        auto obj = object::create(rt, conf, true);
+        auto obj = object::create(rt, conf, true, str_of(arr->at(0)));
         obj->position(*pos);
         state(rt, *obj).trigger.is_trigger = true;
         return obj_value(obj);

@@ -54,6 +54,33 @@ namespace
         return { distance * std::cos(angle), distance * std::sin(angle) };
     }
 
+    // CfgVehicles entry of a class created by createVehicle/createUnit/
+    // createAgent. With classname checks on, an unknown class (or no
+    // CfgVehicles at all) is reported and false returned. Otherwise conf
+    // is left null and the object only keeps its class name (see
+    // object::create).
+    bool vehicle_config_of(runtime& runtime, const std::string& type, config& conf)
+    {
+        if (!runtime.configuration().enable_classname_check)
+        {
+            return true;
+        }
+        auto cfgVehicles = runtime.confighost().root() / "CfgVehicles";
+        if (cfgVehicles.empty())
+        {
+            runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin" }, "CfgVehicles"));
+            return false;
+        }
+        auto opt = cfgVehicles / type;
+        if (opt.empty())
+        {
+            runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin", "CfgVehicles" }, type));
+            return false;
+        }
+        conf = *opt;
+        return true;
+    }
+
     value objnull_(runtime& runtime)
     {
         return value(std::make_shared<d_object>());
@@ -69,7 +96,7 @@ namespace
         }
         else
         {
-            return obj->value()->config().name();
+            return obj->value()->type_name();
         }
     }
     value createvehicle_array(runtime& runtime, value::cref right)
@@ -92,29 +119,11 @@ namespace
         }
         auto radius = arr->at(3).data<d_scalar, float>();
         config conf;
-        if (runtime.configuration().enable_classname_check)
+        if (!vehicle_config_of(runtime, type, conf))
         {
-            auto configBin = runtime.confighost().root();
-
-            auto cfgVehicles = configBin / "CfgVehicles";
-            if (cfgVehicles.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin" }, "CfgVehicles"));
-                return {};
-            }
-
-            auto opt = cfgVehicles / type;
-            if (opt.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin", "CfgVehicles" }, type));
-                return {};
-            }
-            else
-            {
-                conf = *opt;
-            }
+            return {};
         }
-        auto veh = object::create(runtime, conf, true);
+        auto veh = object::create(runtime, conf, true, type);
         auto scatter = placement_offset(radius);
         veh->position({
             position->at(0).data<d_scalar, float>() + scatter.first,
@@ -136,29 +145,11 @@ namespace
             return {};
         }
         config conf;
-        if (runtime.configuration().enable_classname_check)
+        if (!vehicle_config_of(runtime, type, conf))
         {
-            auto configBin = runtime.confighost().root();
-
-            auto cfgVehicles = configBin / "CfgVehicles";
-            if (cfgVehicles.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin" }, "CfgVehicles"));
-                return {};
-            }
-
-            auto opt = cfgVehicles / type;
-            if (opt.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin", "CfgVehicles" }, type));
-                return {};
-            }
-            else
-            {
-                conf = *opt;
-            }
+            return {};
         }
-        auto veh = object::create(runtime, conf, true);
+        auto veh = object::create(runtime, conf, true, type);
         veh->position({
             position->at(0).data<d_scalar, float>(),
             position->at(1).data<d_scalar, float>(),
@@ -293,29 +284,11 @@ namespace
         }
         auto radius = arr->at(3).data<d_scalar, float>();
         config conf;
-        if (runtime.configuration().enable_classname_check)
+        if (!vehicle_config_of(runtime, type, conf))
         {
-            auto configBin = runtime.confighost().root();
-
-            auto cfgVehicles = configBin / "CfgVehicles";
-            if (cfgVehicles.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin" }, "CfgVehicles"));
-                return {};
-            }
-
-            auto opt = cfgVehicles / type;
-            if (opt.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin", "CfgVehicles" }, type));
-                return {};
-            }
-            else
-            {
-                conf = *opt;
-            }
+            return {};
         }
-        auto veh = object::create(runtime, conf, false);
+        auto veh = object::create(runtime, conf, false, type);
         auto scatter = placement_offset(radius);
         veh->position({
             position->at(0).data<d_scalar, float>() + scatter.first,
@@ -397,29 +370,11 @@ namespace
             }
         }
         config conf;
-        if (runtime.configuration().enable_classname_check)
+        if (!vehicle_config_of(runtime, type, conf))
         {
-            auto configBin = runtime.confighost().root();
-
-            auto cfgVehicles = configBin / "CfgVehicles";
-            if (cfgVehicles.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin" }, "CfgVehicles"));
-                return {};
-            }
-
-            auto opt = cfgVehicles / type;
-            if (opt.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin", "CfgVehicles" }, type));
-                return {};
-            }
-            else
-            {
-                conf = *opt;
-            }
+            return {};
         }
-        auto veh = object::create(runtime, conf, false);
+        auto veh = object::create(runtime, conf, false, type);
         auto obj = std::make_shared<d_object>(veh);
         sqf::operators::units::on_unit_created(runtime, veh, grp->is_null() ? nullptr : grp->value(), static_cast<float>(skill), rank);
 
@@ -682,11 +637,13 @@ namespace
         auto obj = left.data<d_object>();
         if (obj->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // objNull isKindOf anything is false in Arma, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return false;
         }
-        auto base_type_str = right.data<d_string, std::string>();
-        return obj->value()->config().navigate(runtime.confighost()).has_inherited_with_name(base_type_str);
+        // Same check as the type filters of nearestObjects & co, including
+        // their fallback for objects whose class is not in the config.
+        return sqf::operators::world::is_kind_of(runtime, *obj->value(), right.data<d_string, std::string>());
     }
     value iskindof_string_string(runtime& runtime, value::cref left, value::cref right)
     {
@@ -1216,29 +1173,11 @@ namespace
         }
         auto radius = arr->at(3).data<d_scalar, float>();
         config conf;
-        if (runtime.configuration().enable_classname_check)
+        if (!vehicle_config_of(runtime, type, conf))
         {
-            auto configBin = runtime.confighost().root();
-
-            auto cfgVehicles = configBin / "CfgVehicles";
-            if (cfgVehicles.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin" }, "CfgVehicles"));
-                return {};
-            }
-
-            auto opt = cfgVehicles / type;
-            if (opt.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin", "CfgVehicles" }, type));
-                return {};
-            }
-            else
-            {
-                conf = *opt;
-            }
+            return {};
         }
-        auto agent = object::create(runtime, conf, false);
+        auto agent = object::create(runtime, conf, false, type);
         auto scatter = placement_offset(radius);
         agent->position({
             position->at(0).data<d_scalar, float>() + scatter.first,

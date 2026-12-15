@@ -1119,7 +1119,9 @@ for "_i" from 0 to (count _cfgFunctions - 1) do
 
     if (!noSpawnPlayerArg.getValue())
     {
-        auto player_object = sqf::types::object::create(m_runtime, {}, false);;
+        // No config is attached here; the class name is the one respawn__
+        // gives the player, so typeOf and the type filters know it.
+        auto player_object = sqf::types::object::create(m_runtime, {}, false, "CAManBase");
         m_runtime.storage<sqf::types::object::object_storage>().player(player_object);
     }
 

@@ -127,8 +127,9 @@ class CfgVehicles
 // createVehicle/createUnit only attach the class config to the object when
 // classname checks are on (sqfvm -c, not used by ctest). The tests about
 // what objects start with pass trivially without it - run this file with -c
-// to check them. respawn__ always attaches CAManBase.
-inv_objects_have_config = typeOf ("test_crate" createVehicle [0, 0, 0]) == "test_crate";
+// to check them. respawn__ always attaches CAManBase. (typeOf is no probe:
+// it returns the class name either way.)
+inv_objects_have_config = maxLoad ("test_crate" createVehicle [0, 0, 0]) == 50;
 inv_fnc_newUnit = {
     private _g = createGroup west;
     "test_civilian" createUnit [[0, 0, 0], _g];

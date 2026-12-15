@@ -58,9 +58,10 @@ void sqf::types::object::soldiers_::erase(std::shared_ptr<d_object> obj)
 
 #pragma region ::sqf::types::object
 
-sqf::types::object::object(sqf::runtime::config config, bool is_vehicle) :
+sqf::types::object::object(sqf::runtime::config config, std::string type_name, bool is_vehicle) :
     m_netid(~(size_t)0),
     m_config(config),
+    m_type_name(std::move(type_name)),
     m_is_vehicle(is_vehicle),
     m_varname(""),
     m_damage(0),
@@ -138,10 +139,13 @@ void sqf::types::object::commander(std::shared_ptr<d_object> val)
     }
 }
 
-std::shared_ptr<sqf::types::object> sqf::types::object::create(::sqf::runtime::runtime& runtime, sqf::runtime::config config, bool is_vehicle)
+std::shared_ptr<sqf::types::object> sqf::types::object::create(::sqf::runtime::runtime& runtime, sqf::runtime::config config, bool is_vehicle, std::string type_name)
 {
     auto& storage = runtime.storage<object_storage>();
-    auto sp_obj = std::shared_ptr<object>(new object(config, is_vehicle));
+    // The config's own spelling wins (Arma's typeOf returns the config
+    // class name, whatever case the script used).
+    if (!config.is_null()) { type_name = std::string(config.name()); }
+    auto sp_obj = std::shared_ptr<object>(new object(config, std::move(type_name), is_vehicle));
     auto net_id = storage.push_back(sp_obj);
     sp_obj->m_netid = net_id;
     return sp_obj;

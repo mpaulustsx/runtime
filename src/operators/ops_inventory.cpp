@@ -918,9 +918,10 @@ namespace
         if (c.empty() || !c.cargo) { return {}; }
         if (c.obj) { return c.obj; }
         config conf;
-        auto v = cfg_class(rt, "CfgVehicles", container_vehicle_class(rt, c.cls, c.backpack));
+        auto cls = container_vehicle_class(rt, c.cls, c.backpack);
+        auto v = cfg_class(rt, "CfgVehicles", cls);
         if (!v.empty()) { conf = v.deref_config(); }
-        auto obj = object::create(rt, conf, true);
+        auto obj = object::create(rt, conf, true, cls);
         rt.storage<object::object_storage>().erase(obj);
         auto state = std::make_shared<inv_state>();
         state->cargo = c.cargo;

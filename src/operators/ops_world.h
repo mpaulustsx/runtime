@@ -25,10 +25,11 @@ namespace sqf
         {
             /// <summary>
             /// Type filter of the object queries (nearObjects, entities,
-            /// nearestObjects, ...): isKindOf semantics (case-insensitive)
-            /// when the object's class is in the loaded config, otherwise
-            /// only the object's own type name matches (and "Man"/"CAManBase"
-            /// match units, i.e. objects not created by createVehicle).
+            /// nearestObjects, ...) and of isKindOf: isKindOf semantics
+            /// (case-insensitive) when the object's class is in the loaded
+            /// config. Otherwise the object's own class name (typeOf) and
+            /// "AllVehicles" match, and units (objects not created by
+            /// createVehicle) also match "Man", "CAManBase" and "Land".
             /// "" and "All" match every object.
             /// </summary>
             bool is_kind_of(::sqf::runtime::runtime& runtime, const ::sqf::types::object& obj, std::string_view type);

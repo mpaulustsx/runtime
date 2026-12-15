@@ -1057,6 +1057,21 @@ namespace
         return {};
     }
 
+    /// <summary>
+    /// Group of a "Group or Object" target of a group order: the group itself,
+    /// or the group a unit (a vehicle: its effective commander) is in. objNull,
+    /// grpNull and groupless units get a warning and nullptr.
+    /// </summary>
+    std::shared_ptr<group> order_target_group(runtime& rt, const std::string& cmd, value::cref target)
+    {
+        if (auto grp = grp_of(target)) { return grp; }
+        auto obj = obj_of(target);
+        if (!obj) { warn_null(rt); return {}; }
+        auto grp = group_of_any(rt, obj);
+        if (!grp) { warn(rt, cmd, "The unit has no group, ignored."); }
+        return grp;
+    }
+
     // --------------------------------------------------------------- skill
     const std::initializer_list<const char*> sub_skills = {
         "AIMINGACCURACY", "AIMINGSHAKE", "AIMINGSPEED", "ENDURANCE", "SPOTDISTANCE", "SPOTTIME", "COURAGE", "RELOADSPEED", "COMMANDING", "GENERAL"
@@ -3244,11 +3259,10 @@ namespace
         gs.current_waypoint = std::min(r->index, gs.waypoints.size());
         return {};
     }
-    value lockwp_group_boolean(runtime& rt, value::cref left, value::cref right)
+    value lockwp_any_boolean(runtime& rt, value::cref left, value::cref right)
     {
-        auto grp = grp_of(left);
-        if (!grp) { warn_null(rt); return {}; }
-        state(rt, *grp).lock_wp = bool_of(right);
+        // The Object form locks the waypoints of the unit's group.
+        if (auto grp = order_target_group(rt, "lockWP", left)) { state(rt, *grp).lock_wp = bool_of(right); }
         return {};
     }
 
@@ -3774,7 +3788,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("waypoints", t_object(), "Returns the waypoints of the unit's group.", waypoints_any));
     runtime.register_sqfop(unary("currentWaypoint", t_group(), "Returns the index of the current waypoint (1 for a new group, count waypoints when all are done).", currentwaypoint_group));
     runtime.register_sqfop(binary(4, "setCurrentWaypoint", t_group(), t_array(), "Sets the group's current waypoint. No AI moves towards it.", setcurrentwaypoint_group_array));
-    runtime.register_sqfop(binary(4, "lockWP", t_group(), t_boolean(), "Prevents the AI from changing waypoints. Stored only: there is no AI.", lockwp_group_boolean));
+    runtime.register_sqfop(binary(4, "lockWP", t_group(), t_boolean(), "Prevents the AI from changing waypoints. Stored only: there is no AI.", lockwp_any_boolean));
+    runtime.register_sqfop(binary(4, "lockWP", t_object(), t_boolean(), "Prevents the AI of the unit's group (a vehicle: its effective commander's) from changing waypoints. Stored only: there is no AI.", lockwp_any_boolean));
     runtime.register_sqfop(unary("waypointPosition", t_array(), "Returns the waypoint position ([0,0,0] for an invalid waypoint).", waypointposition_array));
     runtime.register_sqfop(unary("getWPPos", t_array(), "Returns the waypoint position ([0,0,0] for an invalid waypoint).", waypointposition_array));
     runtime.register_sqfop(binary(4, "setWPPos", t_array(), t_array(), "Sets the waypoint position.", setwppos_array_array));

@@ -50,6 +50,7 @@
         waypointPosition [_g, currentWaypoint _g]
     }], [2,2,0]],
     ["assertNil",   ["lockWP is accepted", { _g lockWP true }]],
+    ["assertNil",   ["lockWP on a unit is accepted (its group's waypoints)", { (leader _g) lockWP false }]],
 
     // ---- string attributes
     ["assertEqual", ["waypoint attribute defaults", {

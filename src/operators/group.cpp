@@ -12,5 +12,10 @@ std::shared_ptr<sqf::types::group> sqf::types::group::create(::sqf::runtime::run
 void sqf::types::group::destroy(::sqf::runtime::runtime& runtime)
 {
     auto& storage = runtime.storage<group_storage>();
-    storage.erase(shared_from_this());
+    auto self = shared_from_this();
+    for (auto& listener : storage.destroy_listeners())
+    {
+        listener(runtime, *this);
+    }
+    storage.erase(self);
 }

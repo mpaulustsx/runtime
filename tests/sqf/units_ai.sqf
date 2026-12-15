@@ -13,7 +13,17 @@
     // ---- behaviour / combat mode / formation / speed mode
     ["assertEqual", ["behaviour defaults to AWARE", { behaviour _u }], "AWARE"],
     ["assertEqual", ["group setBehaviour reaches its units", { _g setBehaviour "combat"; behaviour _u2 }], "COMBAT"],
-    ["assertEqual", ["unit setBehaviour overrides the group's", { _u setBehaviour "STEALTH"; [behaviour _u, behaviour _u2] }], ["STEALTH", "AWARE"]],
+    ["assertEqual", ["unit setBehaviour sets every unit of its group", { _u2 setBehaviour "STEALTH"; [behaviour _u, behaviour _u2, behaviour leader _g] }], ["STEALTH", "STEALTH", "STEALTH"]],
+    ["assertEqual", ["unit setBehaviour leaves other groups alone", { _u setBehaviour "COMBAT"; behaviour _e }], "AWARE"],
+    ["assertEqual", ["setBehaviour on a crewed vehicle sets its crew's group", { _u moveInDriver _v; _v setBehaviour "SAFE"; [behaviour _u, behaviour _u2] }], ["SAFE", "SAFE"]],
+    ["assertEqual", ["a unit that left the group no longer shares it", { [_u] join grpNull; _u setBehaviour "STEALTH"; [behaviour _u, behaviour _u2] }], ["STEALTH", "AWARE"]],
+    ["assertEqual", ["a groupless unit changes alone", {
+        private _a = createAgent ["C_man_1", [0,0,0], [], 0, "NONE"];
+        _a setBehaviour "STEALTH";
+        private _r = [isNull group _a, behaviour _a, behaviour _u];
+        deleteVehicle _a;
+        _r
+    }], [true, "STEALTH", "AWARE"]],
     ["assertEqual", ["group setBehaviour resets unit overrides", { _u setBehaviour "STEALTH"; _g setBehaviour "SAFE"; behaviour _u }], "SAFE"],
     ["assertEqual", ["an unknown behaviour is ignored", { _g setBehaviour "SLEEPY"; behaviour _u }], "AWARE"],
     ["assertEqual", ["behaviour objNull", { behaviour objNull }], "ERROR"],
@@ -25,6 +35,9 @@
     ["assertEqual", ["setSpeedMode is read back", { _u setSpeedMode "LIMITED"; speedMode _g }], "LIMITED"],
     ["assertNil",   ["setFormDir is accepted", { _g setFormDir 90 }]],
     ["assertNil",   ["setFormDir unit form is accepted", { _u setFormDir 90 }]],
+    ["assertNil",   ["enableGunLights group form is accepted", { _g enableGunLights "forceOn" }]],
+    ["assertNil",   ["enableGunLights unit form is accepted", { _u enableGunLights "auto" }]],
+    ["assertNil",   ["enableGunLights legacy Boolean form is accepted", { _g enableGunLights false }]],
 
     // ---- skill
     ["assertEqual", ["skill defaults to 0.5", { skill _u }], 0.5],

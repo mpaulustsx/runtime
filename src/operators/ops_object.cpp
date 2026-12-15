@@ -29,6 +29,7 @@
 
 
 #include <cstdlib>
+#include <utility>
 #include <algorithm>
 #include <cctype>
 
@@ -40,6 +41,51 @@ using namespace std::string_literals;
 
 namespace
 {
+    // Random offset for the placement radius of createVehicle, createUnit
+    // and createAgent: uniform over the disc of that radius, so the object
+    // ends up within it as in Arma. A radius that is not a positive finite
+    // number places it exactly. (std::rand() % int(radius * 2) used to be
+    // a modulo by zero, and a SIGFPE, for any radius below 0.5.)
+    std::pair<float, float> placement_offset(float radius)
+    {
+        if (!(radius > 0) || !std::isfinite(radius)) { return { 0.0f, 0.0f }; }
+        auto unit = []() { return static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX); };
+        auto distance = radius * std::sqrt(unit());
+        auto angle = unit() * 6.28318530718f;
+        return { distance * std::cos(angle), distance * std::sin(angle) };
+    }
+
+    // CfgVehicles entry of a class created by createVehicle/createUnit/
+    // createAgent. With classname checks on, an unknown class (or no
+    // CfgVehicles at all) is reported and false returned. Otherwise conf
+    // is left null and the object only keeps its class name (see
+    // object::create).
+    bool vehicle_config_of(runtime& runtime, const std::string& type, config& conf)
+    {
+        if (!runtime.configuration().enable_classname_check)
+        {
+            return true;
+        }
+        auto cfgVehicles = runtime.confighost().root() / "CfgVehicles";
+        if (cfgVehicles.empty())
+        {
+            runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin" }, "CfgVehicles"));
+            return false;
+        }
+        auto opt = cfgVehicles / type;
+        if (opt.empty())
+        {
+            runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin", "CfgVehicles" }, type));
+            return false;
+        }
+        conf = *opt;
+        return true;
+    }
+
+    // BIKI distance/distance2D: "1e10 if distance cannot be calculated",
+    // which is what Arma returns for objNull on either side.
+    constexpr float unknown_distance = 1e10f;
+
     value objnull_(runtime& runtime)
     {
         return value(std::make_shared<d_object>());
@@ -55,7 +101,7 @@ namespace
         }
         else
         {
-            return obj->value()->config().name();
+            return obj->value()->type_name();
         }
     }
     value createvehicle_array(runtime& runtime, value::cref right)
@@ -78,38 +124,15 @@ namespace
         }
         auto radius = arr->at(3).data<d_scalar, float>();
         config conf;
-        if (runtime.configuration().enable_classname_check)
+        if (!vehicle_config_of(runtime, type, conf))
         {
-            auto configBin = runtime.confighost().root();
-
-            auto cfgVehicles = configBin / "CfgVehicles";
-            if (cfgVehicles.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin" }, "CfgVehicles"));
-                return {};
-            }
-
-            auto opt = cfgVehicles / type;
-            if (opt.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin", "CfgVehicles" }, type));
-                return {};
-            }
-            else
-            {
-                conf = *opt;
-            }
+            return {};
         }
-        auto veh = object::create(runtime, conf, true);
-        // radius==0 (a valid, common call meaning "spawn exactly here, no
-        // scatter") makes the modulus below zero, which is UB / SIGFPEs on
-        // this platform - matches the radius>0 guard used elsewhere in this
-        // file (see the createUnit array-form scatter below).
-        float scatterX = radius > 0 ? static_cast<float>((std::rand() % static_cast<int>(radius * 2)) - radius) : 0.0f;
-        float scatterY = radius > 0 ? static_cast<float>((std::rand() % static_cast<int>(radius * 2)) - radius) : 0.0f;
+        auto veh = object::create(runtime, conf, true, type);
+        auto scatter = placement_offset(radius);
         veh->position({
-            position->at(0).data<d_scalar, float>() + scatterX,
-            position->at(1).data<d_scalar, float>() + scatterY,
+            position->at(0).data<d_scalar, float>() + scatter.first,
+            position->at(1).data<d_scalar, float>() + scatter.second,
             position->at(2).data<d_scalar, float>()
             });
         return std::make_shared<d_object>(veh);
@@ -127,29 +150,11 @@ namespace
             return {};
         }
         config conf;
-        if (runtime.configuration().enable_classname_check)
+        if (!vehicle_config_of(runtime, type, conf))
         {
-            auto configBin = runtime.confighost().root();
-
-            auto cfgVehicles = configBin / "CfgVehicles";
-            if (cfgVehicles.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin" }, "CfgVehicles"));
-                return {};
-            }
-
-            auto opt = cfgVehicles / type;
-            if (opt.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin", "CfgVehicles" }, type));
-                return {};
-            }
-            else
-            {
-                conf = *opt;
-            }
+            return {};
         }
-        auto veh = object::create(runtime, conf, true);
+        auto veh = object::create(runtime, conf, true, type);
         veh->position({
             position->at(0).data<d_scalar, float>(),
             position->at(1).data<d_scalar, float>(),
@@ -176,8 +181,9 @@ namespace
         auto veh = right.data<d_object>();
         if (veh->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [0,0,0] for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f });
         }
         auto pos = veh->value()->position();
         auto arr = std::make_shared<d_array>();
@@ -209,8 +215,9 @@ namespace
         auto veh = right.data<d_object>();
         if (veh->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [0,0,0] for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f });
         }
         auto vel = veh->value()->velocity();
         auto arr = std::make_shared<d_array>();
@@ -286,38 +293,15 @@ namespace
         }
         auto radius = arr->at(3).data<d_scalar, float>();
         config conf;
-        if (runtime.configuration().enable_classname_check)
+        if (!vehicle_config_of(runtime, type, conf))
         {
-            auto configBin = runtime.confighost().root();
-
-            auto cfgVehicles = configBin / "CfgVehicles";
-            if (cfgVehicles.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin" }, "CfgVehicles"));
-                return {};
-            }
-
-            auto opt = cfgVehicles / type;
-            if (opt.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin", "CfgVehicles" }, type));
-                return {};
-            }
-            else
-            {
-                conf = *opt;
-            }
+            return {};
         }
-        auto veh = object::create(runtime, conf, false);
-        // radius==0 (a valid, common call meaning "spawn exactly here, no
-        // scatter") makes the modulus below zero, which is UB / SIGFPEs on
-        // this platform - matches the radius>0 guard used elsewhere in this
-        // file (see the createUnit array-form scatter below).
-        float scatterX = radius > 0 ? static_cast<float>((std::rand() % static_cast<int>(radius * 2)) - radius) : 0.0f;
-        float scatterY = radius > 0 ? static_cast<float>((std::rand() % static_cast<int>(radius * 2)) - radius) : 0.0f;
+        auto veh = object::create(runtime, conf, false, type);
+        auto scatter = placement_offset(radius);
         veh->position({
-            position->at(0).data<d_scalar, float>() + scatterX,
-            position->at(1).data<d_scalar, float>() + scatterY,
+            position->at(0).data<d_scalar, float>() + scatter.first,
+            position->at(1).data<d_scalar, float>() + scatter.second,
             position->size() > 2 ? position->at(2).data<d_scalar, float>() : 0.0f
             });
         sqf::operators::units::on_unit_created(runtime, veh, grp->is_null() ? nullptr : grp->value(), 0.5f, "PRIVATE");
@@ -395,29 +379,11 @@ namespace
             }
         }
         config conf;
-        if (runtime.configuration().enable_classname_check)
+        if (!vehicle_config_of(runtime, type, conf))
         {
-            auto configBin = runtime.confighost().root();
-
-            auto cfgVehicles = configBin / "CfgVehicles";
-            if (cfgVehicles.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin" }, "CfgVehicles"));
-                return {};
-            }
-
-            auto opt = cfgVehicles / type;
-            if (opt.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin", "CfgVehicles" }, type));
-                return {};
-            }
-            else
-            {
-                conf = *opt;
-            }
+            return {};
         }
-        auto veh = object::create(runtime, conf, false);
+        auto veh = object::create(runtime, conf, false, type);
         auto obj = std::make_shared<d_object>(veh);
         sqf::operators::units::on_unit_created(runtime, veh, grp->is_null() ? nullptr : grp->value(), static_cast<float>(skill), rank);
 
@@ -444,8 +410,9 @@ namespace
         auto r = right.data<d_array>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // BIKI: 1e10 if the distance cannot be calculated (objNull).
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         if (!r->check_type(runtime, t_scalar(), 2, 3))
         {
@@ -459,8 +426,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // BIKI: 1e10 if the distance cannot be calculated (objNull).
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         if (!l->check_type(runtime, t_scalar(), 2, 3))
         {
@@ -474,13 +442,14 @@ namespace
         auto r = right.data<d_object>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // BIKI: 1e10 if the distance cannot be calculated (objNull).
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         return l->value()->distance3d(r->value());
     }
@@ -500,8 +469,9 @@ namespace
         auto r = right.data<d_array>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // BIKI: 1e10 if the distance cannot be calculated (objNull).
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         if (!r->check_type(runtime, t_scalar(), 2, 3))
         {
@@ -515,8 +485,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // BIKI: 1e10 if the distance cannot be calculated (objNull).
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         if (!l->check_type(runtime, t_scalar(), 2, 3))
         {
@@ -530,13 +501,14 @@ namespace
         auto r = right.data<d_object>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // BIKI: 1e10 if the distance cannot be calculated (objNull).
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         return l->value()->distance2d(r->value());
     }
@@ -567,7 +539,8 @@ namespace
         vec3 position {0, 0, 0};
         if (arr->at(0).is<t_array>())
         {
-            if (!arr->at(0).data<d_array>()->check_type(runtime, t_scalar(), 3))
+            // Position2D or Position3D (a 2D one is on the ground, z = 0).
+            if (!arr->at(0).data<d_array>()->check_type(runtime, t_scalar(), 2, 3))
             {
                 return {};
             }
@@ -577,8 +550,9 @@ namespace
         {
             if (arr->at(0).data<d_object>()->is_null())
             {
-                runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-                return {};
+                // Nothing is near objNull; Arma raises no script error.
+                runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+                return std::make_shared<d_array>();
             }
             position = arr->at(0).data<d_object>()->value()->position();
         }
@@ -623,6 +597,8 @@ namespace
             std::array<float, 2> position2d{ position.x, position.y };
             for (auto& object : runtime.storage<object::object_storage>())
             {
+                // Units in vehicles are only found through their vehicle.
+                if (sqf::operators::world::is_crew(*object)) continue;
                 if (object->distance2d(position2d) > radius) continue;
 
                 bool match = filterarr->empty() || std::any_of(filterarr->begin(), filterarr->end(), [&runtime, &object](value::cref value) {
@@ -639,6 +615,7 @@ namespace
         {
             for (auto& object : runtime.storage<object::object_storage>())
             {
+                if (sqf::operators::world::is_crew(*object)) continue;
                 if (object->distance3d(position) > radius) continue;
                 
                 bool match = filterarr->empty() || std::any_of(filterarr->begin(), filterarr->end(), [&runtime, &object](value::cref value) {
@@ -680,11 +657,13 @@ namespace
         auto obj = left.data<d_object>();
         if (obj->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // objNull isKindOf anything is false in Arma, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return false;
         }
-        auto base_type_str = right.data<d_string, std::string>();
-        return obj->value()->config().navigate(runtime.confighost()).has_inherited_with_name(base_type_str);
+        // Same check as the type filters of nearestObjects & co, including
+        // their fallback for objects whose class is not in the config.
+        return sqf::operators::world::is_kind_of(runtime, *obj->value(), right.data<d_string, std::string>());
     }
     value iskindof_string_string(runtime& runtime, value::cref left, value::cref right)
     {
@@ -751,10 +730,11 @@ namespace
         auto r = right.data<d_scalar, float>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
             return {};
         }
         l->value()->damage(r);
+        sqf::operators::units::on_damage_set(runtime, *l->value());
         return {};
     }
     value getdamage_object(runtime& runtime, value::cref right)
@@ -762,8 +742,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: 0 for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return 0.0f;
         }
         return r->value()->damage();
     }
@@ -782,8 +763,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [] for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>();
         }
         auto arr = std::make_shared<d_array>();
         auto obj = r->value();
@@ -807,7 +789,10 @@ namespace
         }
         for (auto& it : obj->soldiers())
         {
-            arr->push_back(value(it));
+            if (it && !it->is_null())
+            {
+                arr->push_back(value(it));
+            }
         }
         return value(arr);
     }
@@ -816,8 +801,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: objNull for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return value(std::make_shared<d_object>());
         }
         auto obj = r->value();
         // Units are not vehicles, but a unit sitting in one is what vehicle is
@@ -837,8 +823,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: objNull for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return value(std::make_shared<d_object>());
         }
         return value(r->value()->parent_object());
     }
@@ -847,8 +834,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: objNull for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return value(std::make_shared<d_object>());
         }
         auto obj = r->value();
         if (!obj->is_vehicle())
@@ -863,8 +851,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: objNull for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return value(std::make_shared<d_object>());
         }
         auto obj = r->value();
         if (!obj->is_vehicle())
@@ -879,8 +868,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: objNull for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return value(std::make_shared<d_object>());
         }
         auto obj = r->value();
         if (!obj->is_vehicle())
@@ -895,8 +885,9 @@ namespace
         auto l = left.data<d_object>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: false when either side is objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return false;
         }
         if (l->value()->is_vehicle())
         {
@@ -907,8 +898,8 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return false;
         }
         if (!r->value()->is_vehicle())
         {
@@ -935,8 +926,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: "" for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return ""s;
         }
         return r->value()->varname();
     }
@@ -945,7 +937,7 @@ namespace
         auto l = left.data<d_object>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
             return {};
         }
         auto r = right.data<d_string, std::string>();
@@ -1054,8 +1046,8 @@ namespace
         auto obj = right.data<d_object>();
         if (obj->is_null())
         {
+            // Arma: [] for objNull, no script error.
             runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
-            runtime.__logmsg(err::ReturningEmptyString(runtime.context_active().current_frame().diag_info_from_position()));
             return std::make_shared<d_array>();
         }
         else
@@ -1063,8 +1055,8 @@ namespace
             auto grp = obj->value()->group();
             if (grp->is_null())
             {
-                runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-                runtime.__logmsg(err::ReturningEmptyString(runtime.context_active().current_frame().diag_info_from_position()));
+                // A unit without a group (an agent, a vehicle, a unit whose
+                // group is gone) has no group mates: [] in Arma, no error.
                 return std::make_shared<d_array>();
             }
             else
@@ -1210,37 +1202,15 @@ namespace
         }
         auto radius = arr->at(3).data<d_scalar, float>();
         config conf;
-        if (runtime.configuration().enable_classname_check)
+        if (!vehicle_config_of(runtime, type, conf))
         {
-            auto configBin = runtime.confighost().root();
-
-            auto cfgVehicles = configBin / "CfgVehicles";
-            if (cfgVehicles.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin" }, "CfgVehicles"));
-                return {};
-            }
-
-            auto opt = cfgVehicles / type;
-            if (opt.empty())
-            {
-                runtime.__logmsg(err::ConfigEntryNotFoundWeak(runtime.context_active().current_frame().diag_info_from_position(), std::array<std::string, 2> { "ConfigBin", "CfgVehicles" }, type));
-                return {};
-            }
-            else
-            {
-                conf = *opt;
-            }
+            return {};
         }
-        auto agent = object::create(runtime, conf, false);
-        // Guard against radius == 0 - std::rand() % 0 is undefined behavior,
-        // and createAgent 0 (an exact spawn point, no scatter) is the
-        // common case for a mod placing a specific NPC.
-        float offX = radius > 0 ? static_cast<float>((std::rand() % static_cast<int>(radius * 2)) - radius) : 0.0f;
-        float offY = radius > 0 ? static_cast<float>((std::rand() % static_cast<int>(radius * 2)) - radius) : 0.0f;
+        auto agent = object::create(runtime, conf, false, type);
+        auto scatter = placement_offset(radius);
         agent->position({
-            position->at(0).data<d_scalar, float>() + offX,
-            position->at(1).data<d_scalar, float>() + offY,
+            position->at(0).data<d_scalar, float>() + scatter.first,
+            position->at(1).data<d_scalar, float>() + scatter.second,
             position->size() > 2 ? position->at(2).data<d_scalar, float>() : 0.0f
             });
         sqf::operators::units::mark_agent(runtime, agent);
@@ -1515,8 +1485,9 @@ namespace
         auto obj = right.data<d_object>();
         if (obj->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: 0 for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return 0.0f;
         }
         return obj->value()->direction();
     }
@@ -1537,8 +1508,9 @@ namespace
         auto r = right.data<d_object>();
         if (l->is_null() || r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: 0 for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return 0.0f;
         }
         return bearing_between(l->value()->position(), r->value()->position());
     }
@@ -1547,8 +1519,9 @@ namespace
         auto l = left.data<d_object>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: 0 for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return 0.0f;
         }
         ::sqf::runtime::vec3 to = *right.data<d_array>();
         return bearing_between(l->value()->position(), to);
@@ -1558,8 +1531,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: 0 for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return 0.0f;
         }
         ::sqf::runtime::vec3 from = *left.data<d_array>();
         return bearing_between(from, r->value()->position());
@@ -1643,8 +1617,9 @@ namespace
         auto obj = right.data<d_object>();
         if (obj->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [[0,0,0],[0,0,0],0] for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>(std::vector<value>{ std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f }), std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f }), 0.0f });
         }
         return boundingboxreal_of(obj);
     }
@@ -1657,8 +1632,9 @@ namespace
         auto obj = left.data<d_object>();
         if (obj->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [[0,0,0],[0,0,0],0] for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>(std::vector<value>{ std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f }), std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f }), 0.0f });
         }
         return boundingboxreal_of(obj);
     }
@@ -1667,8 +1643,9 @@ namespace
         auto obj = right.data<d_object>();
         if (obj->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [0,0,0] for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f });
         }
         bool is_vehicle = obj->value()->is_vehicle();
         auto arr = std::make_shared<d_array>();
@@ -1780,8 +1757,9 @@ namespace
         auto loc = right.data<d_location>();
         if (loc->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [0,0,0] for locationNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f });
         }
         auto pos = loc->value()->position();
         auto arr = std::make_shared<d_array>();
@@ -1807,8 +1785,9 @@ namespace
         auto loc = right.data<d_location>();
         if (loc->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: "" for locationNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return ""s;
         }
         return value(std::string(loc->value()->type()));
     }

@@ -58,9 +58,10 @@ void sqf::types::object::soldiers_::erase(std::shared_ptr<d_object> obj)
 
 #pragma region ::sqf::types::object
 
-sqf::types::object::object(sqf::runtime::config config, bool is_vehicle) :
+sqf::types::object::object(sqf::runtime::config config, std::string type_name, bool is_vehicle) :
     m_netid(~(size_t)0),
     m_config(config),
+    m_type_name(std::move(type_name)),
     m_is_vehicle(is_vehicle),
     m_varname(""),
     m_damage(0),
@@ -76,6 +77,18 @@ sqf::types::object::object(sqf::runtime::config config, bool is_vehicle) :
     m_soldiers(this),
     m_configuration()
 {
+}
+
+::sqf::runtime::vec3 sqf::types::object::position() const
+{
+    if (m_parent_object)
+    {
+        if (auto parent = m_parent_object->value())
+        {
+            return parent->position();
+        }
+    }
+    return m_position;
 }
 
 void sqf::types::object::driver(std::shared_ptr<d_object> val)
@@ -126,10 +139,13 @@ void sqf::types::object::commander(std::shared_ptr<d_object> val)
     }
 }
 
-std::shared_ptr<sqf::types::object> sqf::types::object::create(::sqf::runtime::runtime& runtime, sqf::runtime::config config, bool is_vehicle)
+std::shared_ptr<sqf::types::object> sqf::types::object::create(::sqf::runtime::runtime& runtime, sqf::runtime::config config, bool is_vehicle, std::string type_name)
 {
     auto& storage = runtime.storage<object_storage>();
-    auto sp_obj = std::shared_ptr<object>(new object(config, is_vehicle));
+    // The config's own spelling wins (Arma's typeOf returns the config
+    // class name, whatever case the script used).
+    if (!config.is_null()) { type_name = std::string(config.name()); }
+    auto sp_obj = std::shared_ptr<object>(new object(config, std::move(type_name), is_vehicle));
     auto net_id = storage.push_back(sp_obj);
     sp_obj->m_netid = net_id;
     return sp_obj;
@@ -138,7 +154,12 @@ std::shared_ptr<sqf::types::object> sqf::types::object::create(::sqf::runtime::r
 void sqf::types::object::destroy(::sqf::runtime::runtime& runtime)
 {
     auto& storage = runtime.storage<object_storage>();
-    storage.erase(shared_from_this());
+    auto self = shared_from_this();
+    for (auto& listener : storage.destroy_listeners())
+    {
+        listener(runtime, *this);
+    }
+    storage.erase(self);
     if (m_group && !m_group->is_null())
     {
         m_group->value()->erase(this);
@@ -181,19 +202,23 @@ bool sqf::types::object::update_values_from_confighost(sqf::runtime::confighost 
 
 float sqf::types::object::distance3dsqr(std::array<float, 3> otherpos) const
 {
-    return sqf::types::distance3dsqr(std::array<float, 3> { m_position.x, m_position.y, m_position.z  }, otherpos);
+    auto pos = position();
+    return sqf::types::distance3dsqr(std::array<float, 3> { pos.x, pos.y, pos.z }, otherpos);
 }
 float sqf::types::object::distance3d(std::array<float, 3> otherpos) const
 {
-    return sqf::types::distance3d(std::array<float, 3> { m_position.x, m_position.y, m_position.z  }, otherpos);
+    auto pos = position();
+    return sqf::types::distance3d(std::array<float, 3> { pos.x, pos.y, pos.z }, otherpos);
 }
 float sqf::types::object::distance2dsqr(std::array<float, 2> otherpos) const
 {
-    return sqf::types::distance2dsqr(std::array<float, 2> { m_position.x, m_position.y  }, otherpos);
+    auto pos = position();
+    return sqf::types::distance2dsqr(std::array<float, 2> { pos.x, pos.y }, otherpos);
 }
 float sqf::types::object::distance2d(std::array<float, 2> otherpos) const
 {
-    return sqf::types::distance2d(std::array<float, 2> { m_position.x, m_position.y }, otherpos);
+    auto pos = position();
+    return sqf::types::distance2d(std::array<float, 2> { pos.x, pos.y }, otherpos);
 }
 
 #pragma endregion

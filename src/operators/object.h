@@ -14,6 +14,7 @@
 #include <set>
 #include <utility>
 #include <optional>
+#include <functional>
 
 namespace sqf
 {
@@ -30,10 +31,18 @@ namespace sqf
         public:
             class object_storage : public sqf::runtime::runtime::datastorage
             {
+            public:
+                /// <summary>
+                /// Called by object::destroy while the object is still alive and
+                /// stored, so side tables keyed by netid (eg. ops_units.cpp) can
+                /// drop its state; netids are never reused.
+                /// </summary>
+                using destroy_listener = std::function<void(::sqf::runtime::runtime&, object&)>;
             private:
                 std::vector<std::shared_ptr<object>> m_inner;
                 size_t m_id;
                 std::shared_ptr<object> m_player;
+                std::vector<destroy_listener> m_destroy_listeners;
             public:
                 object_storage() : m_inner(), m_id(0) {}
                 virtual ~object_storage() override {}
@@ -43,6 +52,8 @@ namespace sqf
                 std::vector<std::shared_ptr<object>>::iterator end() { return m_inner.end(); }
                 std::shared_ptr<object> player() { return m_player; }
                 void player(std::shared_ptr<object> obj) { m_player = obj; }
+                void on_destroy(destroy_listener listener) { m_destroy_listeners.push_back(std::move(listener)); }
+                const std::vector<destroy_listener>& destroy_listeners() const { return m_destroy_listeners; }
             };
             struct configuration_
             {
@@ -93,6 +104,11 @@ namespace sqf
         private:
             size_t m_netid;
             sqf::runtime::config m_config;
+            // Class name the object was created with (typeOf). Kept apart
+            // from m_config, whose name is a view into config storage: an
+            // object created without a loaded CfgVehicles has a null config
+            // but still knows its class name.
+            std::string m_type_name;
             bool m_is_vehicle;
 
             std::string m_varname;
@@ -133,15 +149,25 @@ namespace sqf
             std::shared_ptr<d_object> m_attached_to;
             ::sqf::runtime::vec3 m_attach_offset;
 
-            object(sqf::runtime::config config, bool is_vehicle);
+            object(sqf::runtime::config config, std::string type_name, bool is_vehicle);
             object(const object& obj) = delete;
         public:
             sqf::runtime::config config() const { return m_config; }
+            /// <summary>
+            /// The class name of the object (typeOf): the config class name
+            /// when the object has one, else the name it was created with.
+            /// </summary>
+            const std::string& type_name() const { return m_type_name; }
             size_t netid() const { return m_netid; }
             bool is_vehicle() const { return m_is_vehicle; }
             bool alive() const { return m_damage < 1; }
 
-            ::sqf::runtime::vec3 position() const { return m_position; }
+            /// <summary>
+            /// A unit seated in a vehicle (see parent_object) is where its
+            /// vehicle is, whatever moved the vehicle; its own position only
+            /// counts again once it is out.
+            /// </summary>
+            ::sqf::runtime::vec3 position() const;
             void position(::sqf::runtime::vec3 vec) { m_position = vec; }
 
             ::sqf::runtime::vec3 velocity() const { return m_velocity; }
@@ -257,10 +283,14 @@ namespace sqf
             /// Creates a new object instance.
             /// </summary>
             /// <param name="runtime"></param>
-            /// <param name="classname"></param>
-            /// <param name="isvehicle"></param>
+            /// <param name="config">CfgVehicles entry of the class, null if unknown.</param>
+            /// <param name="is_vehicle"></param>
+            /// <param name="type_name">
+            /// Requested class name, kept as type_name() when config is null
+            /// (no CfgVehicles loaded or classname checks disabled).
+            /// </param>
             /// <returns></returns>
-            static std::shared_ptr<object> create(::sqf::runtime::runtime& runtime, sqf::runtime::config config, bool is_vehicle);
+            static std::shared_ptr<object> create(::sqf::runtime::runtime& runtime, sqf::runtime::config config, bool is_vehicle, std::string type_name = {});
 
             /// <summary>
             /// Destroys a given object, invalidating all living d_object instances (making them null).

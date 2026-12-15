@@ -12,6 +12,25 @@
     // ---- group / leader / createUnit membership
     ["assertTrue",  ["group createUnit puts the unit in the group", { group _u isEqualTo _g }]],
     ["assertEqual", ["createUnit accepts a 2D position", { getPos _u2 select [0,2] }], [5,0]],
+    ["assertTrue",  ["createUnit, createVehicle and createAgent place within the placement radius", {
+        private _g2 = createGroup west;
+        private _objects = [];
+        for "_i" from 1 to 40 do {
+            _objects pushBack (_g2 createUnit ["B_Soldier_F", [100, 100, 0], [], 10, "NONE"]);
+            _objects pushBack createVehicle ["B_MRAP_01_F", [100, 100, 0], [], 10, "NONE"];
+            _objects pushBack createAgent ["C_man_1", [100, 100, 0], [], 10, "NONE"];
+        };
+        private _distances = _objects apply { _x distance2D [100, 100, 0] };
+        private _ok = (_distances findIf { _x > 10.001 }) == -1 && { (_distances findIf { _x > 0.001 }) != -1 };
+        { deleteVehicle _x } forEach _objects;
+        _ok
+    }]],
+    ["assertTrue",  ["a placement radius below 0.5 still places the unit", {
+        private _o = (createGroup west) createUnit ["B_Soldier_F", [100, 100, 0], [], 0.3, "NONE"];
+        private _ok = !isNull _o && { _o distance2D [100, 100, 0] <= 0.301 };
+        deleteVehicle _o;
+        _ok
+    }]],
     ["assertTrue",  ["units lists the members in join order", { units _g isEqualTo [_u, _u2] }]],
     ["assertTrue",  ["the first member becomes leader", { leader _g isEqualTo _u }]],
     ["assertTrue",  ["leader of a unit is its group's leader", { leader _u2 isEqualTo _u }]],
@@ -59,6 +78,41 @@
         _g deleteGroupWhenEmpty true; isGroupDeletedWhenEmpty _g
     }]],
     ["assertFalse", ["groups are not deleted when empty by default", { isGroupDeletedWhenEmpty createGroup west }]],
+
+    // ---- deleting units and groups
+    ["assertTrue",  ["deleteGroup destroys an empty group", {
+        private _g2 = createGroup west;
+        private _r = deleteGroup _g2;
+        isNil "_r" && { isNull _g2 } && { !(_g2 in allGroups) } && { !(_g2 in groups west) }
+    }]],
+    ["assertTrue",  ["deleteGroup keeps a group that still has units", {
+        private _g2 = createGroup west;
+        private _o = _g2 createUnit ["B_Soldier_F", [0,0,0], [], 0, "NONE"];
+        deleteGroup _g2;
+        !isNull _g2 && { _g2 in allGroups } && { group _o isEqualTo _g2 }
+    }]],
+    ["assertTrue",  ["deleting units then their group empties allGroups of it", {
+        private _before = count allGroups;
+        private _g2 = createGroup east;
+        private _o = _g2 createUnit ["O_Soldier_F", [0,0,0], [], 0, "NONE"];
+        deleteVehicle _o;
+        deleteGroup _g2;
+        count allGroups == _before
+    }]],
+    ["assertTrue",  ["a deleted leader passes the lead on", { deleteVehicle _u; (leader _g isEqualTo _u2) && { units _g isEqualTo [_u2] } }]],
+    ["assertTrue",  ["deleting the last unit of a deleteGroupWhenEmpty group deletes it", {
+        private _g2 = createGroup west;
+        _g2 deleteGroupWhenEmpty true;
+        private _o = _g2 createUnit ["B_Soldier_F", [0,0,0], [], 0, "NONE"];
+        deleteVehicle _o;
+        isNull _g2
+    }]],
+    ["assertTrue",  ["deleting the last unit of a plain group keeps the group", {
+        private _g2 = createGroup west;
+        private _o = _g2 createUnit ["B_Soldier_F", [0,0,0], [], 0, "NONE"];
+        deleteVehicle _o;
+        !isNull _g2 && { units _g2 isEqualTo [] } && { isNull leader _g2 }
+    }]],
     ["assertTrue",  ["createGroup [side] creates a group of that side", { side createGroup [east] isEqualTo east }]],
 
     // ---- local / name

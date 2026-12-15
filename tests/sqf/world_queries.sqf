@@ -1,7 +1,61 @@
 // Object and location queries on the headless world. Objects created here
 // have no config (the classname check is off), so type filters only know
-// "", "All", the unit fallback "Man"/"CAManBase" and the class name.
+// "", "All", "AllVehicles", the class name and the unit fallback
+// "Man"/"CAManBase"/"Land".
 [
+    ["assertEqual", ["objects created without config keep their class name", {
+        private _truck = "B_Truck_01_transport_F" createVehicle [7000, 7000, 0];
+        private _unit = (createGroup west) createUnit ["B_Soldier_F", [7001, 7000, 0], [], 0, "NONE"];
+        private _agent = createAgent ["C_man_1", [7002, 7000, 0], [], 0, "NONE"];
+        private _simple = createSimpleObject ["Land_Wall_F", [7003, 7000, 0]];
+        private _old = "B_MRAP_01_F" createVehicle [7004, 7000, 0];
+        private _r = [
+            typeOf _truck, typeOf _unit, typeOf _agent, typeOf _simple, typeOf _old,
+            ((str _truck) find "B_Truck_01_transport_F") > 0
+        ];
+        { deleteVehicle _x } forEach [_truck, _unit, _agent, _simple, _old];
+        _r
+    }], ["B_Truck_01_transport_F", "B_Soldier_F", "C_man_1", "Land_Wall_F", "B_MRAP_01_F", true]],
+    ["assertEqual", ["type filters match the class name and AllVehicles without config", {
+        private _truck = "B_Truck_01_transport_F" createVehicle [7000, 7000, 0];
+        private _unit = (createGroup west) createUnit ["B_Soldier_F", [7001, 7000, 0], [], 0, "NONE"];
+        private _r = [
+            nearestObjects [[7000, 7000, 0], ["B_Truck_01_transport_F"], 5] isEqualTo [_truck],
+            nearestObjects [[7000, 7000, 0], ["b_truck_01_transport_f"], 5] isEqualTo [_truck],
+            nearestObjects [[7000, 7000, 0], ["allVehicles", "ThingX"], 5, true] isEqualTo [_truck, _unit],
+            ([7000, 7000, 0] nearObjects ["AllVehicles", 14]) isEqualTo [_truck, _unit],
+            nearestObject [[7000, 7000, 0], "B_Truck_01_transport_F"] isEqualTo _truck,
+            ([7000, 7000, 0] nearEntities ["Land", 5]) isEqualTo [_unit],
+            ([7000, 7000, 0] nearEntities ["B_Soldier_F", 5]) isEqualTo [_unit],
+            _truck in entities "B_Truck_01_transport_F",
+            ([7000, 7000, 0] nearEntities [["Car", "Tank", "Air", "Ship"], 5]) isEqualTo []
+        ];
+        deleteVehicle _truck;
+        deleteVehicle _unit;
+        _r
+    }], [true, true, true, true, true, true, true, true, true]],
+    ["assertEqual", ["isKindOf without config agrees with the type filters", {
+        private _truck = "B_Truck_01_transport_F" createVehicle [7000, 7000, 0];
+        private _unit = (createGroup west) createUnit ["B_Soldier_F", [7001, 7000, 0], [], 0, "NONE"];
+        private _r = [
+            _truck isKindOf "B_Truck_01_transport_F",
+            _truck isKindOf "b_truck_01_transport_f",
+            _truck isKindOf "AllVehicles",
+            _truck isKindOf "All",
+            _truck isKindOf "Car",
+            _truck isKindOf "Man",
+            _unit isKindOf "B_Soldier_F",
+            _unit isKindOf "CAManBase",
+            _unit isKindOf "Man",
+            _unit isKindOf "Land",
+            _unit isKindOf "AllVehicles",
+            _unit isKindOf "Car",
+            objNull isKindOf "Man"
+        ];
+        deleteVehicle _truck;
+        deleteVehicle _unit;
+        _r
+    }], [true, true, true, true, false, false, true, true, true, true, true, false, false]],
     ["assertEqual", ["nearObjects with a radius returns the objects sorted by distance", {
         private _a = "Box_F" createVehicle [7000, 7000, 0];
         private _b = "Box_F" createVehicle [7010, 7000, 0];
@@ -102,6 +156,41 @@
         deleteVehicle _b;
         _r
     }], [true, true, true, true, [], []]],
+    ["assertEqual", ["object queries do not find units sitting in a vehicle", {
+        private _veh = "B_Truck_01_transport_F" createVehicle [7000, 7000, 0];
+        private _unit = (createGroup west) createUnit ["B_Soldier_F", [7001, 7000, 0], [], 0, "NONE"];
+        _unit moveInDriver _veh;
+        private _mounted = [
+            vehicle _unit isEqualTo _veh,
+            nearestObjects [[7000, 7000, 0], ["Man"], 10],
+            nearestObjects [[7000, 7000, 0], [], 10, true] isEqualTo [_veh],
+            [7000, 7000, 0] nearObjects ["CAManBase", 10],
+            ([7000, 7000, 0] nearObjects 10) isEqualTo [_veh],
+            isNull nearestObject [[7000, 7000, 0], "B_Soldier_F"]
+        ];
+        moveOut _unit;
+        _unit setPos [7001, 7000, 0];
+        private _dismounted = [
+            nearestObjects [[7000, 7000, 0], ["Man"], 10] isEqualTo [_unit],
+            ([7000, 7000, 0] nearObjects ["CAManBase", 10]) isEqualTo [_unit]
+        ];
+        deleteVehicle _unit;
+        deleteVehicle _veh;
+        [_mounted, _dismounted]
+    }], [[true, [], true, [], true, true], [true, true]]],
+    ["assertEqual", ["nearestObjects and nearestObject take a 2D position", {
+        private _a = "Box_F" createVehicle [7000, 7000, 0];
+        private _b = "Box_F" createVehicle [7004, 7000, 0];
+        private _r = [
+            nearestObjects [[7003, 7000], [], 5, true] isEqualTo [_b, _a],
+            nearestObjects [[7003, 7000], ["Box_F"], 5] isEqualTo [_b, _a],
+            nearestObject [[7001, 7000], "Box_F"] isEqualTo _a,
+            ([7003, 7000] nearestObject "Box_F") isEqualTo _b
+        ];
+        deleteVehicle _a;
+        deleteVehicle _b;
+        _r
+    }], [true, true, true, true]],
     ["assertEqual", ["boundingBoxReal includes the bounding sphere diameter", {
         private _a = "Box_F" createVehicle [7000, 7000, 0];
         private _bb = boundingBoxReal _a;
@@ -123,6 +212,28 @@
     ["assertEqual", ["location getters on locationNull", {
         [size locationNull, text locationNull, direction locationNull, locationPosition locationNull, className locationNull]
     }], [[0, 0], "", 0, [0, 0, 0], ""]],
+    ["assertEqual", ["setName is read back by name, apart from text", {
+        private _loc = createLocation ["NameVillage", [10, 10, 0], 5, 6];
+        private _before = name _loc;
+        _loc setName "Pyrgos";
+        _loc setText "Kavala";
+        private _r = [_before, name _loc, text _loc];
+        deleteLocation _loc;
+        _r
+    }], ["", "Pyrgos", "Kavala"]],
+    ["assertEqual", ["name locationNull", { name locationNull }], ""],
+    ["assertEqual", ["named scripted locations as string holders (gps_core hashTable)", {
+        private _make = { params ["_name"]; private _loc = createLocation ["fakeTown", [0, 0, 0], 0, 0]; _loc setName _name; _loc };
+        private _temp = "temp" call _make;
+        private _kept = "kept" call _make;
+        {
+            if (name _x isEqualTo "temp") then { deleteLocation _x };
+        } forEach (nearestLocations [[0, 0, 0], ["fakeTown"], 1]);
+        private _left = nearestLocations [[0, 0, 0], ["fakeTown"], 1];
+        private _r = [isNull _temp, _left isEqualTo [_kept], name _kept];
+        deleteLocation _kept;
+        _r
+    }], [true, true, "kept"]],
     ["assertEqual", ["nearestLocations filters by type and radius, nearest first", {
         private _far = createLocation ["NameCity", [7090, 7000, 0], 5, 5];
         private _near = createLocation ["NameVillage", [7010, 7000, 0], 5, 5];

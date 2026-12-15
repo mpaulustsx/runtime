@@ -26,6 +26,19 @@
     }]],
     ["assertTrue",  ["switching seats frees the old one", { _u moveInDriver _v; _u moveInGunner _v; isNull driver _v && { gunner _v isEqualTo _u } && { count crew _v == 1 } }]],
     ["assertTrue",  ["seated units move with the vehicle's position", { _u moveInDriver _v; getPos _u isEqualTo getPos _v }]],
+    ["assertEqual", ["seated units follow the vehicle when it is moved later", {
+        _u moveInDriver _v; _u2 moveInCargo _v;
+        _v setPos [500, 500, 0];
+        [getPos _u, getPos _u2, _u distance _v, _u2 distance2D _v, getPos leader _g]
+    }], [[500, 500, 0], [500, 500, 0], 0, 0, [500, 500, 0]]],
+    ["assertEqual", ["seated units follow setPosASL and setPosWorld of the vehicle", {
+        _u moveInGunner _v;
+        _v setPosASL [200, 100, 0];
+        private _a = getPosASL _u;
+        _v setPosWorld [300, 100, 0];
+        [_a, (getPosWorld _u) select [0, 2]]
+    }], [[200, 100, 0], [300, 100]]],
+    ["assertEqual", ["a unit getting out stands where the vehicle is now", { _u moveInDriver _v; _v setPos [500, 500, 0]; moveOut _u; getPos _u }], [500, 500, 0]],
     ["assertTrue",  ["moveOut", { _u moveInDriver _v; moveOut _u; (vehicle _u isEqualTo _u) && { isNull driver _v } && { crew _v isEqualTo [] } }]],
     ["assertTrue",  ["vehicle of a unit on foot is the unit", { vehicle _u isEqualTo _u }]],
     ["assertTrue",  ["effectiveCommander prefers commander, then gunner, then driver", {
@@ -36,6 +49,29 @@
     }]],
     ["assertTrue",  ["effectiveCommander of an empty vehicle", { isNull effectiveCommander _v }]],
     ["assertTrue",  ["effectiveCommander of a unit is the unit", { effectiveCommander _u isEqualTo _u }]],
+
+    // ---- deleting crew and crewed vehicles
+    ["assertEqual", ["a deleted cargo unit leaves crew and fullCrew", {
+        _u moveInCargo _v; _u2 moveInCargo _v;
+        deleteVehicle _u;
+        [crew _v isEqualTo [_u2], count fullCrew _v]
+    }], [true, 1]],
+    ["assertEqual", ["crew of a vehicle whose crew was all deleted is empty", {
+        _u moveInCargo _v; _u2 moveInCargo _v; _u3 moveInTurret [_v, [0]];
+        deleteVehicle _u; deleteVehicle _u2; deleteVehicle _u3;
+        [crew _v, fullCrew _v, isNull gunner _v]
+    }], [[], [], true]],
+    ["assertTrue",  ["a deleted driver frees the seat for the next unit", {
+        _u moveInDriver _v; deleteVehicle _u;
+        _u2 moveInDriver _v;
+        (driver _v isEqualTo _u2) && { crew _v isEqualTo [_u2] }
+    }]],
+    ["assertTrue",  ["a deleted vehicle leaves its crew standing where it was", {
+        _u moveInDriver _v; _u2 moveInCargo _v;
+        _v setPos [300, 300, 0];
+        deleteVehicle _v;
+        (vehicle _u isEqualTo _u) && { isNull objectParent _u2 } && { (getPos _u2) isEqualTo [300, 300, 0] } && { alive _u }
+    }]],
 
     // ---- fullCrew
     ["assertEqual", ["fullCrew with empty seats", { count fullCrew [_v, "", true] }], 11],
@@ -118,6 +154,39 @@
     ["assertFalse", ["a destroyed engine cannot move", { _v setHitPointDamage ["HitEngine", 1]; canMove _v }]],
     ["assertFalse", ["destroyed legs cannot move", { _u setHitPointDamage ["HitLegs", 1]; canMove _u }]],
     ["assertFalse", ["the dead cannot move", { _u setDamage 1; canMove _u }]],
+    ["assertEqual", ["setDamage 0 repairs hitpoints when the damage stays 0", {
+        _v setHitPointDamage ["HitEngine", 1];
+        private _before = [damage _v, canMove _v];
+        _v setDamage 0;
+        [_before, _v getHitPointDamage "HitEngine", canMove _v]
+    }], [[0, false], 0, true]],
+    ["assertEqual", ["setDamage 0 heals hit legs", {
+        _u setHitPointDamage ["HitLegs", 1];
+        _u setDamage 0;
+        [_u getHitPointDamage "HitLegs", canMove _u]
+    }], [0, true]],
+    ["assertEqual", ["a setDamage round trip without a read in between repairs", {
+        _v setHitPointDamage ["HitEngine", 1];
+        _v setDamage 0.5;
+        _v setDamage 0;
+        [_v getHitPointDamage "HitEngine", canMove _v]
+    }], [0, true]],
+    ["assertEqual", ["the setDamage array form repairs hitpoints too", {
+        _v setHitPointDamage ["HitFuel", 0.8];
+        _v setDamage [0, false];
+        _v getHitPointDamage "HitFuel"
+    }], 0],
+    ["assertEqual", ["setDamage before the first hitpoint read sets every hitpoint", {
+        private _w = "B_MRAP_01_F" createVehicle [50, 50, 0];
+        _w setDamage 0.25;
+        private _r = (getAllHitPointsDamage _w)#2;
+        deleteVehicle _w;
+        _r
+    }], [0.25, 0.25, 0.25, 0.25]],
+    ["assertEqual", ["a fatal hit leaves the other hitpoints alone", {
+        _v setHitPointDamage ["HitHull", 1];
+        [alive _v, _v getHitPointDamage "HitEngine"]
+    }], [false, 0]],
 
     // ---- animation sources
     ["assertEqual", ["animationPhase defaults to 0", { _v animationPhase "door_1" }], 0],

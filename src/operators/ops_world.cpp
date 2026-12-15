@@ -354,11 +354,19 @@ namespace
         }
         return false;
     }
-    // Type filter used by nearObjects/nearEntities/entities: isKindOf
-    // semantics when the object's class is known to the loaded config. An
-    // object whose class is not in the config (no CfgVehicles loaded, or
-    // classname checks disabled) only matches its own type name. "" and
-    // "All" (the root of every CfgVehicles class) match everything.
+    // Type filter used by nearObjects/nearEntities/entities/isKindOf:
+    // isKindOf semantics when the object's class is known to the loaded
+    // config. "" and "All" (the root of every CfgVehicles class) match
+    // everything.
+    //
+    // An object whose class is not in the config (no CfgVehicles loaded,
+    // or classname checks disabled) matches its own class name and the
+    // ancestors every object of its kind shares in Arma's CfgVehicles:
+    // a unit (createUnit/createAgent/player) is a CAManBase, Man, Land
+    // and AllVehicles; anything else (createVehicle, ...) is taken to be
+    // a vehicle, an AllVehicles. Branch classes (Car, Tank, Air, ThingX,
+    // House, ...) need the config: guessing them would send scripts down
+    // the wrong branch of an `isKindOf "Car"` / `isKindOf "Air"` chain.
     bool object_kind_of(runtime& runtime, const object& obj, std::string_view type)
     {
         if (type.empty() || iequals(type, "All")) { return true; }
@@ -367,13 +375,12 @@ namespace
         {
             return config_kind_of(runtime, conf, type);
         }
-        // Without config (classname check off) only the class name is
-        // known. Units (createUnit/createAgent/player) still are men.
-        if (iequals(type, "CAManBase") || iequals(type, "Man"))
+        if (iequals(obj.type_name(), type) || iequals(type, "AllVehicles")) { return true; }
+        if (!obj.is_vehicle())
         {
-            return !obj.is_vehicle() || iequals(conf.name(), type);
+            return iequals(type, "CAManBase") || iequals(type, "Man") || iequals(type, "Land");
         }
-        return iequals(conf.name(), type);
+        return false;
     }
     bool object_kind_of_any(runtime& runtime, const object& obj, const std::vector<std::string>& types)
     {
@@ -1033,10 +1040,11 @@ namespace
         std::vector<std::pair<float, std::shared_ptr<object>>> found;
         for (auto& obj : all_objects(runtime))
         {
-            // nearEntities: alive units and vehicles only, crew is reported
-            // through its vehicle. Its search area is a circle, nearObjects'
-            // a sphere.
-            if (entities_only && (!obj->alive() || is_crew(*obj))) { continue; }
+            // Crew is reported through its vehicle: neither command finds
+            // units sitting in one. nearEntities: alive units and vehicles
+            // only. Its search area is a circle, nearObjects' a sphere.
+            if (is_crew(*obj)) { continue; }
+            if (entities_only && !obj->alive()) { continue; }
             auto distance = entities_only ? obj->distance2d(*center) : obj->distance3d(*center);
             if (distance > radius) { continue; }
             if (!object_kind_of_any(runtime, *obj, types)) { continue; }
@@ -1258,6 +1266,17 @@ namespace
         if (loc) { loc->text(right.data<d_string, std::string>()); }
         return {};
     }
+    value name_location(runtime& runtime, value::cref right)
+    {
+        auto loc = location_of(runtime, right, false);
+        return loc ? std::string(loc->name()) : std::string("");
+    }
+    value setname_location_string(runtime& runtime, value::cref left, value::cref right)
+    {
+        auto loc = location_of(runtime, left);
+        if (loc) { loc->name(right.data<d_string, std::string>()); }
+        return {};
+    }
     value settype_location_string(runtime& runtime, value::cref left, value::cref right)
     {
         auto loc = location_of(runtime, left);
@@ -1371,13 +1390,38 @@ namespace
         }
         return date;
     }
+    // floor(v) as an integer, kept within +-limit (and 0 for NaN) so
+    // absurd script values cannot overflow the conversion.
+    int64_t whole_of(double v, double limit)
+    {
+        if (std::isnan(v)) { return 0; }
+        return static_cast<int64_t>(std::floor(std::clamp(v, -limit, limit)));
+    }
+    int64_t floor_div(int64_t a, int64_t b)
+    {
+        auto q = a / b;
+        return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
+    }
+    // Days from January 1st of year 0 to January 1st of the given year
+    // (negative before year 0), with the leap year rule of is_leap_year.
+    int64_t days_before_year(int64_t year)
+    {
+        auto ceil_div = [](int64_t a, int64_t b) { return -floor_div(-a, b); };
+        return 365 * year + ceil_div(year, 4) - ceil_div(year, 100) + ceil_div(year, 400);
+    }
     double date_to_number(const std::array<double, 5>& date)
     {
-        auto year = static_cast<int64_t>(std::floor(date[0]));
-        auto month = std::clamp<int64_t>(static_cast<int64_t>(std::floor(date[1])), 1, 12);
-        auto day = std::clamp<int64_t>(static_cast<int64_t>(std::floor(date[2])), 1, days_in_month(year, month));
-        int64_t day_of_year = day - 1;
-        for (int64_t m = 1; m < month; m++) { day_of_year += days_in_month(year, m); }
+        // Out of range months and days carry over like hours and minutes
+        // do: month 13 is January of the next year, January 32nd is
+        // February 1st, day 0 is the last day of the previous month.
+        constexpr double limit = 1e7;
+        auto year = whole_of(date[0], limit);
+        auto month = whole_of(date[1], limit) - 1;
+        auto month_year = year + floor_div(month, 12);
+        month -= floor_div(month, 12) * 12;
+        auto day_of_year = days_before_year(month_year) - days_before_year(year);
+        for (int64_t m = 1; m <= month; m++) { day_of_year += days_in_month(month_year, m); }
+        day_of_year += whole_of(date[2], limit) - 1;
         return (day_of_year + date[3] / 24.0 + date[4] / 1440.0) / 365.0;
     }
     std::array<float, 5> number_to_date(double year_in, double number)
@@ -1448,11 +1492,18 @@ namespace
     value setdate_array(runtime& runtime, value::cref right)
     {
         // No mission calendar advances the date here, so it only changes
-        // through setDate. Out of range hours/minutes/days carry over like
-        // numberToDate does (e.g. 25:00 is 01:00 on the next day).
+        // through setDate. Out of range months/days/hours/minutes carry
+        // over (e.g. 25:00 is 01:00 on the next day).
         auto date = date_of(runtime, right);
         if (!date) { return {}; }
-        runtime.storage<world_storage>().date = number_to_date((*date)[0], date_to_number(*date));
+        auto result = number_to_date((*date)[0], date_to_number(*date));
+        // Arma's calendar has February 29th in a leap year but no December
+        // 31st: setDate [1980,12,31,12,0] gives [1981,1,1,12,0].
+        if (is_leap_year(static_cast<int64_t>(result[0])) && result[1] == 12 && result[2] == 31)
+        {
+            result = { result[0] + 1, 1, 1, result[3], result[4] };
+        }
+        runtime.storage<world_storage>().date = result;
         return {};
     }
 
@@ -1840,6 +1891,8 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "setDirection", t_location(), t_scalar(), "Sets the location's direction.", setdirection_location_scalar));
     runtime.register_sqfop(unary("text", t_location(), "Returns the location's text.", text_location));
     runtime.register_sqfop(binary(4, "setText", t_location(), t_string(), "Sets the location's text.", settext_location_string));
+    runtime.register_sqfop(unary("name", t_location(), "Returns the location's name, as setName set it (\"\" until then). Its displayed text is text.", name_location));
+    runtime.register_sqfop(binary(4, "setName", t_location(), t_string(), "Sets the location's name, read back by name.", setname_location_string));
     runtime.register_sqfop(binary(4, "setType", t_location(), t_string(), "Sets the location's type.", settype_location_string));
     runtime.register_sqfop(unary("className", t_location(), "Returns the location's CfgWorlds class name. Only scripted locations exist in this headless engine and they have none, so this is \"\".", classname_location));
     runtime.register_sqfop(unary("nearestLocations", t_array(), "[position, [types], radius, sortPosition]: the locations of the types (all for []) within the radius (2D), nearest to sortPosition (default: position) first. Only scripted locations (createLocation) exist in this headless engine.", nearestlocations_array));
@@ -1848,7 +1901,7 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     // Dates
     runtime.register_sqfop(nular("date", "Returns the mission date [year, month, day, hour, minute]. No mission calendar advances it in this headless engine: it starts at [2024, 1, 1, 12, 0] and only changes through setDate.", date_));
     runtime.register_sqfop(nular("dayTime", "Returns the time of day of the mission date in hours (hour + minute / 60).", daytime_));
-    runtime.register_sqfop(unary("setDate", t_array(), "Sets the mission date [year, month, day, hour, minute]. Out of range values carry over (e.g. hour 25 is 01:00 the next day).", setdate_array));
+    runtime.register_sqfop(unary("setDate", t_array(), "Sets the mission date [year, month, day, hour, minute]. Out of range values carry over (e.g. hour 25 is 01:00 the next day, month 13 is January of the next year). As in Arma, a leap year has no December 31st: it becomes January 1st of the next year.", setdate_array));
     runtime.register_sqfop(unary("dateToNumber", t_array(), "Converts a date [year, month, day, hour, minute] to (day of year + time of day) / 365: 0 at January 1st 00:00, 1 at the end of a normal year, 1.00274 at the end of a leap year.", datetonumber_array));
     runtime.register_sqfop(unary("numberToDate", t_array(), "Converts [year, number] back to a date [year, month, day, hour, minute] (rounded to the minute), the inverse of dateToNumber. Numbers outside the year carry over into the next/previous years.", numbertodate_array));
 
@@ -1871,6 +1924,11 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
 bool sqf::operators::world::is_kind_of(::sqf::runtime::runtime& runtime, const ::sqf::types::object& obj, std::string_view type)
 {
     return object_kind_of(runtime, obj, type);
+}
+
+bool sqf::operators::world::is_crew(const ::sqf::types::object& obj)
+{
+    return ::is_crew(obj);
 }
 
 void sqf::operators::world::reset_orientation(::sqf::runtime::runtime& runtime, const ::sqf::types::object& obj)

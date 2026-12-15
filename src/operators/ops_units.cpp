@@ -46,7 +46,8 @@ using namespace std::string_literals;
 // accepted and recorded but have no further effect. Per-object and per-group
 // state lives in units_storage below, keyed by netid (netids are never reused),
 // so the shared object/group classes only gained small accessors (object::
-// set_crew/parent_object setter, group_storage iteration).
+// set_crew/parent_object setter, group_storage iteration) and destroy
+// listeners, through which a deleted object's or group's state is erased.
 // = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = = =
 
 namespace
@@ -165,7 +166,6 @@ namespace
         // damage model
         bool hitpoints_initialized = false;
         std::vector<hitpoint> hitpoints;
-        float hitpoints_synced_damage = 0;
 
         // visibility / simulation
         bool hidden = false;
@@ -211,6 +211,7 @@ namespace
         std::string speed_mode = "NORMAL";
         float fleeing = 0.5f;
         float form_dir = 0;
+        std::string gun_lights = "Auto";    // enableGunLights: "Auto", "ForceOn" or "ForceOff"
         bool lock_wp = false;
         bool delete_when_empty = false;
         bool dynamic_simulation = false;
@@ -418,6 +419,15 @@ namespace
         return false;
     }
 
+    /// <summary>
+    /// Drops the entries of deleted objects from a list of weak references,
+    /// so lists that only ever grow by script calls stay bounded.
+    /// </summary>
+    void prune_expired(std::vector<std::weak_ptr<object>>& list)
+    {
+        list.erase(std::remove_if(list.begin(), list.end(), [](const std::weak_ptr<object>& w) { return w.expired(); }), list.end());
+    }
+
     // --------------------------------------------------------- group helpers
 
     /// <summary>
@@ -501,6 +511,14 @@ float sqf::operators::units::owner_of(sqf::runtime::runtime& rt, const object& o
     return 2.0f;
 }
 
+void sqf::operators::units::on_damage_set(sqf::runtime::runtime& rt, object& obj)
+{
+    // Hitpoints not built yet take the overall damage when they are.
+    auto it = store(rt).objects.find(obj.netid());
+    if (it == store(rt).objects.end() || !it->second.hitpoints_initialized) { return; }
+    for (auto& h : it->second.hitpoints) { h.damage = obj.damage(); }
+}
+
 namespace
 {
     d_side::side side_enum_of(runtime& rt, const std::shared_ptr<object>& obj)
@@ -564,18 +582,25 @@ namespace
 {
     // ======================================================= groups & units
 
-    value group_object(runtime& rt, value::cref right)
+    /// <summary>
+    /// The group a command given to an object acts on, as group returns it:
+    /// a unit's own group, for a vehicle the group of its effective commander.
+    /// </summary>
+    std::shared_ptr<group> group_of_any(runtime& rt, const std::shared_ptr<object>& obj)
     {
-        auto obj = obj_of(right);
-        if (!obj) { return grp_value({}); }
+        if (!obj) { return {}; }
         if (obj->is_vehicle())
         {
-            // A vehicle's group is the group of its effective commander.
             auto cmdr = effective_commander(rt, *obj);
-            if (cmdr && cmdr != obj) { return grp_value(group_of(*cmdr)); }
-            return grp_value({});
+            if (cmdr && cmdr != obj) { return group_of(*cmdr); }
+            return {};
         }
-        return grp_value(group_of(*obj));
+        return group_of(*obj);
+    }
+
+    value group_object(runtime& rt, value::cref right)
+    {
+        return grp_value(group_of_any(rt, obj_of(right)));
     }
 
     value leader_group(runtime& rt, value::cref right)
@@ -922,8 +947,10 @@ namespace
     }
 
     // Behaviour: a group value plus an optional per-unit override. Setting it
-    // on a group also resets the overrides of its current members, setting it
-    // on a unit only changes that unit.
+    // on a group also resets the overrides of its current members. Setting it
+    // on a unit sets it on every unit of that unit's group, but not on the
+    // group itself (BIKI: "the entire group will be affected"); only a
+    // groupless unit changes alone.
     value setbehaviour_group(runtime& rt, value::cref left, value::cref right)
     {
         auto grp = grp_of(left);
@@ -940,6 +967,11 @@ namespace
         if (!obj) { warn_null(rt); return {}; }
         auto mode = to_upper(str_of(right));
         if (!valid_mode(rt, "setBehaviour", mode, behaviours)) { return {}; }
+        if (auto grp = group_of_any(rt, obj))
+        {
+            for (auto& it : *grp) { if (!it->is_null()) { state(rt, *it->value()).behaviour = mode; } }
+            return {};
+        }
         state(rt, *obj).behaviour = mode;
         return {};
     }
@@ -1023,6 +1055,44 @@ namespace
         std::shared_ptr<group> grp = grp_of(left);
         if (!grp) { if (auto o = obj_of(left)) { grp = group_of(*o); } }
         if (grp) { state(rt, *grp).form_dir = num_of(right); }
+        return {};
+    }
+
+    /// <summary>
+    /// Group of a "Group or Object" target of a group order: the group itself,
+    /// or the group a unit (a vehicle: its effective commander) is in. objNull,
+    /// grpNull and groupless units get a warning and nullptr.
+    /// </summary>
+    std::shared_ptr<group> order_target_group(runtime& rt, const std::string& cmd, value::cref target)
+    {
+        if (auto grp = grp_of(target)) { return grp; }
+        auto obj = obj_of(target);
+        if (!obj) { warn_null(rt); return {}; }
+        auto grp = group_of_any(rt, obj);
+        if (!grp) { warn(rt, cmd, "The unit has no group, ignored."); }
+        return grp;
+    }
+
+    // enableGunLights: the group's gun light mode, a unit meaning its group.
+    // Stored only: there is no AI to switch lights on or off, and Arma has no
+    // command that reads the mode back. The pre-Arma 3 Boolean form maps to
+    // ForceOn/ForceOff.
+    value enablegunlights_any(runtime& rt, value::cref left, value::cref right)
+    {
+        std::string mode;
+        if (right.is<t_boolean>())
+        {
+            mode = bool_of(right) ? "ForceOn" : "ForceOff";
+        }
+        else
+        {
+            auto upper = to_upper(str_of(right));
+            if (upper == "AUTO") { mode = "Auto"; }
+            else if (upper == "FORCEON") { mode = "ForceOn"; }
+            else if (upper == "FORCEOFF") { mode = "ForceOff"; }
+            else { warn(rt, "enableGunLights", "Unknown mode '" + str_of(right) + "', ignored."); return {}; }
+        }
+        if (auto grp = order_target_group(rt, "enableGunLights", left)) { state(rt, *grp).gun_lights = mode; }
         return {};
     }
 
@@ -1323,7 +1393,13 @@ namespace
     void reveal_to(std::vector<knowledge_entry>& list, const std::shared_ptr<object>& target, float value, float now)
     {
         auto it = std::find_if(list.begin(), list.end(), [&](const knowledge_entry& k) { return k.target.lock() == target; });
-        if (it == list.end()) { list.push_back({ target, value, now }); return; }
+        if (it == list.end())
+        {
+            // Knowledge of deleted targets is never read again.
+            list.erase(std::remove_if(list.begin(), list.end(), [](const knowledge_entry& k) { return k.target.expired(); }), list.end());
+            list.push_back({ target, value, now });
+            return;
+        }
         it->knows_about = std::max(it->knows_about, value);
         it->last_seen = now;
     }
@@ -1489,7 +1565,7 @@ namespace
             auto ts = side_enum_of(rt, t);
             if (side.has_value() && ts != *side) { continue; }
             if (max_age > 0 && now - k.last_seen > max_age) { continue; }
-            out.push_back(std::vector<value>{ k.knows_about / 4.0f, obj_value(t), std::make_shared<d_side>(ts), std::string(t->config().name()), vec3_value(t->position()), now - k.last_seen });
+            out.push_back(std::vector<value>{ k.knows_about / 4.0f, obj_value(t), std::make_shared<d_side>(ts), t->type_name(), vec3_value(t->position()), now - k.last_seen });
         }
         return out;
     }
@@ -1949,6 +2025,7 @@ namespace
         auto veh = obj_of(right);
         if (!grp || !veh) { warn_null(rt); return {}; }
         auto& vehicles = state(rt, *grp).vehicles;
+        prune_expired(vehicles);
         if (std::find_if(vehicles.begin(), vehicles.end(), [&](const auto& w) { return w.lock() == veh; }) == vehicles.end()) { vehicles.push_back(veh); }
         return {};
     }
@@ -2202,9 +2279,11 @@ namespace
     // Hitpoints come from the object's CfgVehicles HitPoints class when its
     // config is known; otherwise from a fixed default set (Arma's infantry
     // hitpoints for units, hull/engine/fuel/body for vehicles). They follow
-    // the overall damage: whenever setDamage changed it, every hitpoint takes
-    // the new value. Destroying a fatal hitpoint (HitHead/HitBody of a unit,
-    // HitHull of a vehicle) kills/destroys the object, like in Arma.
+    // the overall damage: every setDamage sets every hitpoint to the new
+    // value (units::on_damage_set), even when the overall damage does not
+    // change, so setDamage 0 is a full repair. Destroying a fatal hitpoint
+    // (HitHead/HitBody of a unit, HitHull of a vehicle) kills/destroys the
+    // object, like in Arma.
 
     std::vector<hitpoint> default_hitpoints(runtime& rt, const object& obj)
     {
@@ -2250,14 +2329,11 @@ namespace
         auto& st = state(rt, obj);
         if (!st.hitpoints_initialized)
         {
+            // Built on first use: until then only setDamage can have
+            // damaged the object, and it sets every hitpoint.
             st.hitpoints_initialized = true;
             st.hitpoints = default_hitpoints(rt, obj);
-            st.hitpoints_synced_damage = 0;
-        }
-        if (st.hitpoints_synced_damage != obj.damage())
-        {
             for (auto& h : st.hitpoints) { h.damage = obj.damage(); }
-            st.hitpoints_synced_damage = obj.damage();
         }
         return st.hitpoints;
     }
@@ -2266,12 +2342,11 @@ namespace
     {
         h.damage = clamp01(dmg);
         bool fatal = obj.is_vehicle() ? iequals(h.name, "HitHull") : (iequals(h.name, "HitHead") || iequals(h.name, "HitBody"));
-        auto& st = state(rt, obj);
         if (fatal && h.damage >= 1)
         {
+            // Killed by the hit: the other hitpoints keep their damage.
             obj.damage(1);
         }
-        st.hitpoints_synced_damage = obj.damage();
     }
 
     value getallhitpointsdamage_object(runtime& rt, value::cref right)
@@ -2375,6 +2450,7 @@ namespace
             return {};
         }
         obj->damage(num_of(arr->at(0)));
+        sqf::operators::units::on_damage_set(rt, *obj);
         return {};
     }
     value canmove_object(runtime& rt, value::cref right)
@@ -2591,7 +2667,7 @@ namespace
             auto entry = cfg / str_of(arr->at(0));
             if (!entry.empty()) { conf = *entry; }
         }
-        auto obj = object::create(rt, conf, true);
+        auto obj = object::create(rt, conf, true, str_of(arr->at(0)));
         obj->position(*pos);
         auto& st = state(rt, *obj);
         st.simple_object = true;
@@ -2896,6 +2972,7 @@ namespace
         auto arr = right.data<d_array>();
         if (arr->size() < 1 || !arr->at(0).is<t_array>()) { rt.__logmsg(err::ExpectedArrayTypeMissmatchWeak(diag(rt), 0, t_array(), arr->size() < 1 ? type(t_nothing()) : arr->at(0).type())); return {}; }
         auto& list = state(rt, *curator).curator_editable;
+        prune_expired(list);
         for (auto& o : objects_of(arr->at(0)))
         {
             if (std::find_if(list.begin(), list.end(), [&](const auto& w) { return w.lock() == o; }) == list.end()) { list.push_back(o); }
@@ -2938,6 +3015,7 @@ namespace
     {
         // Stored only: the garbage collector never runs in this VM.
         auto& list = session(rt).remains_collector;
+        prune_expired(list);
         for (auto& o : objects_of(right)) { list.push_back(o); }
         return {};
     }
@@ -2979,7 +3057,7 @@ namespace
             auto entry = cfg / str_of(arr->at(0));
             if (!entry.empty()) { conf = *entry; }
         }
-        auto obj = object::create(rt, conf, true);
+        auto obj = object::create(rt, conf, true, str_of(arr->at(0)));
         obj->position(*pos);
         state(rt, *obj).trigger.is_trigger = true;
         return obj_value(obj);
@@ -3205,11 +3283,10 @@ namespace
         gs.current_waypoint = std::min(r->index, gs.waypoints.size());
         return {};
     }
-    value lockwp_group_boolean(runtime& rt, value::cref left, value::cref right)
+    value lockwp_any_boolean(runtime& rt, value::cref left, value::cref right)
     {
-        auto grp = grp_of(left);
-        if (!grp) { warn_null(rt); return {}; }
-        state(rt, *grp).lock_wp = bool_of(right);
+        // The Object form locks the waypoints of the unit's group.
+        if (auto grp = order_target_group(rt, "lockWP", left)) { state(rt, *grp).lock_wp = bool_of(right); }
         return {};
     }
 
@@ -3364,10 +3441,48 @@ namespace
     }
 }
 
+namespace
+{
+    // ============================================================ deletion
+    //
+    // object::destroy and group::destroy call these while the object/group
+    // is still alive. Its state is erased here: netids are never reused, so
+    // it could never be read again and would only pile up across spawn and
+    // despawn cycles.
+
+    void on_object_destroyed(runtime& rt, object& obj)
+    {
+        auto self = obj.shared_from_this();
+        // A deleted crew member leaves its seat, so crew, fullCrew, driver
+        // and the others stop listing it.
+        if (parent_of(obj)) { unseat(rt, self); }
+        // A deleted vehicle leaves its crew standing where it was.
+        auto it = store(rt).objects.find(obj.netid());
+        if (it != store(rt).objects.end() && obj.is_vehicle())
+        {
+            std::vector<std::shared_ptr<object>> seated;
+            for (auto& s : it->second.seats) { if (auto u = s.unit.lock()) { seated.push_back(u); } }
+            for (auto& u : seated) { unseat(rt, u); }
+        }
+        // A deleted unit is groupless at once: its group re-elects a leader
+        // and a deleteGroupWhenEmpty group goes when this was its last unit.
+        leave_group(rt, self);
+        store(rt).objects.erase(obj.netid());
+    }
+
+    void on_group_destroyed(runtime& rt, group& grp)
+    {
+        store(rt).groups.erase(grp.netid());
+    }
+}
+
 void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
 {
     using namespace sqf::runtime::sqfop;
     using sqf::runtime::t_config;
+
+    runtime.storage<object::object_storage>().on_destroy(on_object_destroyed);
+    runtime.storage<group::group_storage>().on_destroy(on_group_destroyed);
 
     // ---------------------------------------------------------- groups & units
     runtime.register_sqfop(unary("group", t_object(), "Returns the group of a unit (for a vehicle: the group of its effective commander). grpNull for objNull and for objects without a group.", group_object));
@@ -3446,6 +3561,10 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("speedMode", t_group(), "Returns the group's speed mode (default NORMAL).", getmode_any<group_mode::speed>));
     runtime.register_sqfop(binary(4, "setFormDir", t_object(), t_scalar(), "Sets the formation direction of the unit's group. Stored only: no formation is simulated.", setformdir_any));
     runtime.register_sqfop(binary(4, "setFormDir", t_group(), t_scalar(), "Sets the group's formation direction. Stored only: no formation is simulated.", setformdir_any));
+    runtime.register_sqfop(binary(4, "enableGunLights", t_group(), t_string(), "Sets the group's gun light mode: \"Auto\", \"ForceOn\" or \"ForceOff\" (case-insensitive). Stored only: there is no AI to switch lights.", enablegunlights_any));
+    runtime.register_sqfop(binary(4, "enableGunLights", t_object(), t_string(), "Sets the gun light mode of the unit's group: \"Auto\", \"ForceOn\" or \"ForceOff\" (case-insensitive). Stored only: there is no AI to switch lights.", enablegunlights_any));
+    runtime.register_sqfop(binary(4, "enableGunLights", t_group(), t_boolean(), "Legacy form: true is \"ForceOn\", false \"ForceOff\" for the group. Stored only: there is no AI to switch lights.", enablegunlights_any));
+    runtime.register_sqfop(binary(4, "enableGunLights", t_object(), t_boolean(), "Legacy form: true is \"ForceOn\", false \"ForceOff\" for the unit's group. Stored only: there is no AI to switch lights.", enablegunlights_any));
     runtime.register_sqfop(binary(4, "setSkill", t_object(), t_scalar(), "Sets the unit's general skill (0..1); all sub-skills follow it.", setskill_object_scalar));
     runtime.register_sqfop(binary(4, "setSkill", t_object(), t_array(), "Sets one sub-skill, [skillName, value].", setskill_object_array));
     runtime.register_sqfop(unary("skill", t_object(), "Returns the unit's general skill (default 0.5).", skill_object));
@@ -3697,7 +3816,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("waypoints", t_object(), "Returns the waypoints of the unit's group.", waypoints_any));
     runtime.register_sqfop(unary("currentWaypoint", t_group(), "Returns the index of the current waypoint (1 for a new group, count waypoints when all are done).", currentwaypoint_group));
     runtime.register_sqfop(binary(4, "setCurrentWaypoint", t_group(), t_array(), "Sets the group's current waypoint. No AI moves towards it.", setcurrentwaypoint_group_array));
-    runtime.register_sqfop(binary(4, "lockWP", t_group(), t_boolean(), "Prevents the AI from changing waypoints. Stored only: there is no AI.", lockwp_group_boolean));
+    runtime.register_sqfop(binary(4, "lockWP", t_group(), t_boolean(), "Prevents the AI from changing waypoints. Stored only: there is no AI.", lockwp_any_boolean));
+    runtime.register_sqfop(binary(4, "lockWP", t_object(), t_boolean(), "Prevents the AI of the unit's group (a vehicle: its effective commander's) from changing waypoints. Stored only: there is no AI.", lockwp_any_boolean));
     runtime.register_sqfop(unary("waypointPosition", t_array(), "Returns the waypoint position ([0,0,0] for an invalid waypoint).", waypointposition_array));
     runtime.register_sqfop(unary("getWPPos", t_array(), "Returns the waypoint position ([0,0,0] for an invalid waypoint).", waypointposition_array));
     runtime.register_sqfop(binary(4, "setWPPos", t_array(), t_array(), "Sets the waypoint position.", setwppos_array_array));

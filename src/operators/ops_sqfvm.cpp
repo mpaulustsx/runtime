@@ -397,7 +397,9 @@ namespace
                 entry = *caManBase;
             }
         }
-        current = object::create(runtime, entry, false);
+        // Without CfgVehicles the player keeps the class name it would
+        // have had with it, so typeOf and the type filters agree.
+        current = object::create(runtime, entry, false, "CAManBase");
         runtime.storage<object, object::object_storage>().player(current);
         return std::make_shared<d_object>(current);
     }

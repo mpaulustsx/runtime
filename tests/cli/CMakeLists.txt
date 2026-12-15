@@ -163,3 +163,39 @@ foreach(scenario runtime_error unimplemented suppress compile_check escaping tru
         set_tests_properties("cli.report.${scenario}" PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED")
     endif()
 endforeach()
+
+# Placement radius of createUnit/createVehicle/createAgent: a radius below
+# 0.5 used to be a modulo by zero that killed the VM with SIGFPE.
+add_cli_test(units.placement_radius EXIT 0
+    STDOUT "\\[DIAG_LOG\\] \\[placed,true,true,true,true\\]$"
+    ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/placement_radius.sqf)
+
+# getVariable/setVariable on a group used to cast the right operand to a
+# group and kill the VM with SIGSEGV.
+add_cli_test(groups.variables EXIT 0
+    STDOUT "\\[DIAG_LOG\\] \\[group variables,5,x,2,true\\]$"
+    ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/group_variables.sqf)
+
+# lockWP and enableGunLights: every valid form runs without a warning (they
+# used to hit the NOT IMPLEMENTED stub), objNull, grpNull, groupless units
+# and unknown modes are a warning each.
+add_cli_test(units.group_orders EXIT 0
+    STDOUT "\\[DIAG_LOG\\] valid forms done$"
+    REJECT "\\[WRN\\]|\\[ERR\\]|NOT IMPLEMENTED"
+    ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/group_orders.sqf)
+add_cli_test(units.group_orders_invalid EXIT 0
+    STDOUT "\\[WRN\\] .*group_orders_invalid\\.sqf.*\\[lockWP\\] The unit has no group, ignored\\.$"
+           "\\[WRN\\] .*group_orders_invalid\\.sqf.*\\[enableGunLights\\] Unknown mode 'dim', ignored\\.$"
+           "\\[DIAG_LOG\\] invalid forms done$"
+    ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/group_orders_invalid.sqf)
+
+# Units side table: the states of deleted objects and groups must not pile
+# up. sqfvm itself runs in less than 50 MB; without the deletion hooks the
+# two loops need about 500 MB and 750 MB and die with std::bad_alloc under
+# the limit. Linux only: other systems do not all support ulimit -v.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_cli_test(memory.deleted_units_states EXIT 0
+        STDOUT "\\[DIAG_LOG\\] \\[done,0,0\\]$"
+        MEMORY_KB 150000
+        ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/units_states_memory.sqf)
+endif()

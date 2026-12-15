@@ -70,6 +70,13 @@ namespace sqf
             /// owner of an object (2 - the one machine - unless setOwner changed it).
             /// </summary>
             float owner_of(sqf::runtime::runtime& runtime, const sqf::types::object& obj);
+
+            /// <summary>
+            /// Called by every setDamage form after it set the overall damage:
+            /// setDamage overrides the individual hitpoint damage, so every
+            /// hitpoint takes the new value (setDamage 0 is a full repair).
+            /// </summary>
+            void on_damage_set(sqf::runtime::runtime& runtime, sqf::types::object& obj);
         }
     }
 }

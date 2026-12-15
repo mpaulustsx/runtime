@@ -757,6 +757,7 @@ namespace
             return {};
         }
         l->value()->damage(r);
+        sqf::operators::units::on_damage_set(runtime, *l->value());
         return {};
     }
     value getdamage_object(runtime& runtime, value::cref right)

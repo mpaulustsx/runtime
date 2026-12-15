@@ -118,6 +118,39 @@
     ["assertFalse", ["a destroyed engine cannot move", { _v setHitPointDamage ["HitEngine", 1]; canMove _v }]],
     ["assertFalse", ["destroyed legs cannot move", { _u setHitPointDamage ["HitLegs", 1]; canMove _u }]],
     ["assertFalse", ["the dead cannot move", { _u setDamage 1; canMove _u }]],
+    ["assertEqual", ["setDamage 0 repairs hitpoints when the damage stays 0", {
+        _v setHitPointDamage ["HitEngine", 1];
+        private _before = [damage _v, canMove _v];
+        _v setDamage 0;
+        [_before, _v getHitPointDamage "HitEngine", canMove _v]
+    }], [[0, false], 0, true]],
+    ["assertEqual", ["setDamage 0 heals hit legs", {
+        _u setHitPointDamage ["HitLegs", 1];
+        _u setDamage 0;
+        [_u getHitPointDamage "HitLegs", canMove _u]
+    }], [0, true]],
+    ["assertEqual", ["a setDamage round trip without a read in between repairs", {
+        _v setHitPointDamage ["HitEngine", 1];
+        _v setDamage 0.5;
+        _v setDamage 0;
+        [_v getHitPointDamage "HitEngine", canMove _v]
+    }], [0, true]],
+    ["assertEqual", ["the setDamage array form repairs hitpoints too", {
+        _v setHitPointDamage ["HitFuel", 0.8];
+        _v setDamage [0, false];
+        _v getHitPointDamage "HitFuel"
+    }], 0],
+    ["assertEqual", ["setDamage before the first hitpoint read sets every hitpoint", {
+        private _w = "B_MRAP_01_F" createVehicle [50, 50, 0];
+        _w setDamage 0.25;
+        private _r = (getAllHitPointsDamage _w)#2;
+        deleteVehicle _w;
+        _r
+    }], [0.25, 0.25, 0.25, 0.25]],
+    ["assertEqual", ["a fatal hit leaves the other hitpoints alone", {
+        _v setHitPointDamage ["HitHull", 1];
+        [alive _v, _v getHitPointDamage "HitEngine"]
+    }], [false, 0]],
 
     // ---- animation sources
     ["assertEqual", ["animationPhase defaults to 0", { _v animationPhase "door_1" }], 0],

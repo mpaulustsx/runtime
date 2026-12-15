@@ -165,7 +165,6 @@ namespace
         // damage model
         bool hitpoints_initialized = false;
         std::vector<hitpoint> hitpoints;
-        float hitpoints_synced_damage = 0;
 
         // visibility / simulation
         bool hidden = false;
@@ -499,6 +498,14 @@ float sqf::operators::units::owner_of(sqf::runtime::runtime& rt, const object& o
     // No network in this single-process VM - every object is owned by the
     // one machine running it; 2 is the server/creator id Arma uses.
     return 2.0f;
+}
+
+void sqf::operators::units::on_damage_set(sqf::runtime::runtime& rt, object& obj)
+{
+    // Hitpoints not built yet take the overall damage when they are.
+    auto it = store(rt).objects.find(obj.netid());
+    if (it == store(rt).objects.end() || !it->second.hitpoints_initialized) { return; }
+    for (auto& h : it->second.hitpoints) { h.damage = obj.damage(); }
 }
 
 namespace
@@ -2202,9 +2209,11 @@ namespace
     // Hitpoints come from the object's CfgVehicles HitPoints class when its
     // config is known; otherwise from a fixed default set (Arma's infantry
     // hitpoints for units, hull/engine/fuel/body for vehicles). They follow
-    // the overall damage: whenever setDamage changed it, every hitpoint takes
-    // the new value. Destroying a fatal hitpoint (HitHead/HitBody of a unit,
-    // HitHull of a vehicle) kills/destroys the object, like in Arma.
+    // the overall damage: every setDamage sets every hitpoint to the new
+    // value (units::on_damage_set), even when the overall damage does not
+    // change, so setDamage 0 is a full repair. Destroying a fatal hitpoint
+    // (HitHead/HitBody of a unit, HitHull of a vehicle) kills/destroys the
+    // object, like in Arma.
 
     std::vector<hitpoint> default_hitpoints(runtime& rt, const object& obj)
     {
@@ -2250,14 +2259,11 @@ namespace
         auto& st = state(rt, obj);
         if (!st.hitpoints_initialized)
         {
+            // Built on first use: until then only setDamage can have
+            // damaged the object, and it sets every hitpoint.
             st.hitpoints_initialized = true;
             st.hitpoints = default_hitpoints(rt, obj);
-            st.hitpoints_synced_damage = 0;
-        }
-        if (st.hitpoints_synced_damage != obj.damage())
-        {
             for (auto& h : st.hitpoints) { h.damage = obj.damage(); }
-            st.hitpoints_synced_damage = obj.damage();
         }
         return st.hitpoints;
     }
@@ -2266,12 +2272,11 @@ namespace
     {
         h.damage = clamp01(dmg);
         bool fatal = obj.is_vehicle() ? iequals(h.name, "HitHull") : (iequals(h.name, "HitHead") || iequals(h.name, "HitBody"));
-        auto& st = state(rt, obj);
         if (fatal && h.damage >= 1)
         {
+            // Killed by the hit: the other hitpoints keep their damage.
             obj.damage(1);
         }
-        st.hitpoints_synced_damage = obj.damage();
     }
 
     value getallhitpointsdamage_object(runtime& rt, value::cref right)
@@ -2375,6 +2380,7 @@ namespace
             return {};
         }
         obj->damage(num_of(arr->at(0)));
+        sqf::operators::units::on_damage_set(rt, *obj);
         return {};
     }
     value canmove_object(runtime& rt, value::cref right)

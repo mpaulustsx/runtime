@@ -1870,9 +1870,11 @@ namespace
         }
         return strings_value(out);
     }
-    value magazines_object(runtime& rt, value::cref right)
+    // The unit forms leave empty magazines stored in the uniform, vest and
+    // backpack out unless include_empty is set (loaded ones always count
+    // for magazinesAmmoFull); a vehicle's turret magazines are all listed.
+    value magazines_value(runtime& rt, const std::shared_ptr<object>& obj, bool include_empty)
     {
-        auto obj = obj_of(right);
         if (!obj) { return array_value({}); }
         auto& st = state_of(rt, obj);
         std::vector<std::string> out;
@@ -1884,13 +1886,12 @@ namespace
         for (auto* ct : st.worn())
         {
             if (ct->empty()) { continue; }
-            for (auto& s : cargo_magazine_list(*ct->cargo)) { out.push_back(s); }
+            for (auto& m : ct->cargo->magazines) { if (include_empty || m.ammo > 0) { out.push_back(m.cls); } }
         }
         return strings_value(out);
     }
-    value magazinesammo_object(runtime& rt, value::cref right)
+    value magazinesammo_value(runtime& rt, const std::shared_ptr<object>& obj, bool include_empty)
     {
-        auto obj = obj_of(right);
         if (!obj) { return array_value({}); }
         auto& st = state_of(rt, obj);
         std::vector<magazine_t> mags;
@@ -1902,16 +1903,15 @@ namespace
         for (auto* ct : st.worn())
         {
             if (ct->empty()) { continue; }
-            mags.insert(mags.end(), ct->cargo->magazines.begin(), ct->cargo->magazines.end());
+            for (auto& m : ct->cargo->magazines) { if (include_empty || m.ammo > 0) { mags.push_back(m); } }
         }
         return magazines_ammo_value(mags);
     }
     // [class, ammo, loaded, type, location]: type is the weapon type the
     // magazine is loaded in (1 primary, 2 handgun, 4 secondary, 4096
     // binocular) or -1, location is the muzzle or Uniform/Vest/Backpack.
-    value magazinesammofull_object(runtime& rt, value::cref right)
+    value magazinesammofull_value(runtime& rt, const std::shared_ptr<object>& obj, bool include_empty)
     {
-        auto obj = obj_of(right);
         if (!obj) { return array_value({}); }
         auto& st = state_of(rt, obj);
         std::vector<value> out;
@@ -1932,9 +1932,21 @@ namespace
         for (auto& [ct, location] : worn)
         {
             if (ct->empty()) { continue; }
-            for (auto& m : ct->cargo->magazines) { out.push_back(array_value({ m.cls, m.ammo, false, -1, location })); }
+            for (auto& m : ct->cargo->magazines)
+            {
+                if (include_empty || m.ammo > 0) { out.push_back(array_value({ m.cls, m.ammo, false, -1, location })); }
+            }
         }
         return array_value(std::move(out));
+    }
+    // magazines & co. [object, includeEmpty]
+    template<value(*Fn)(runtime&, const std::shared_ptr<object>&, bool)>
+    value magazines_list_object(runtime& rt, value::cref right) { return Fn(rt, obj_of(right), false); }
+    template<value(*Fn)(runtime&, const std::shared_ptr<object>&, bool)>
+    value magazines_list_array(runtime& rt, value::cref right)
+    {
+        auto arr = arr_of(right);
+        return Fn(rt, obj_of(elem(arr, 0)), bool_of(elem(arr, 1), false));
     }
     value weapons_object(runtime& rt, value::cref right)
     {
@@ -3192,9 +3204,12 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "removeMagazine", t_object(), t_array(), "[magazine, ammo]: removes one magazine of the given class with exactly that ammo count.", removemagazine_object_array));
     runtime.register_sqfop(binary(4, "removeMagazineGlobal", t_object(), t_string(), "Same as removeMagazine - there is only one machine in this headless engine.", removemagazine_object_string));
     runtime.register_sqfop(binary(4, "removeMagazines", t_object(), t_string(), "Removes all magazines of the given class, stored and loaded.", removemagazines_object_string));
-    runtime.register_sqfop(unary("magazines", t_object(), "Returns the class names of the magazines stored in the unit's uniform, vest and backpack (not the loaded ones), or of all of a vehicle's turret magazines.", magazines_object));
-    runtime.register_sqfop(unary("magazinesAmmo", t_object(), "Returns [magazine, ammo] for every magazine stored in the unit's containers (or every vehicle turret magazine).", magazinesammo_object));
-    runtime.register_sqfop(unary("magazinesAmmoFull", t_object(), "Returns [magazine, ammo, loaded, type, location] for every magazine of the unit: loaded ones first (type 1 primary, 2 handgun, 4 secondary, 4096 binocular, location the muzzle), then the stored ones (type -1, location \"Uniform\"/\"Vest\"/\"Backpack\").", magazinesammofull_object));
+    runtime.register_sqfop(unary("magazines", t_object(), "Returns the class names of the magazines stored in the unit's uniform, vest and backpack (not the loaded ones, not the empty ones), or of all of a vehicle's turret magazines.", magazines_list_object<magazines_value>));
+    runtime.register_sqfop(unary("magazines", t_array(), "magazines [unit, includeEmpty]: magazines, with the unit's empty stored magazines when includeEmpty is true.", magazines_list_array<magazines_value>));
+    runtime.register_sqfop(unary("magazinesAmmo", t_object(), "Returns [magazine, ammo] for every non-empty magazine stored in the unit's containers (or every vehicle turret magazine).", magazines_list_object<magazinesammo_value>));
+    runtime.register_sqfop(unary("magazinesAmmo", t_array(), "magazinesAmmo [unit, includeEmpty]: magazinesAmmo, with the unit's empty stored magazines when includeEmpty is true.", magazines_list_array<magazinesammo_value>));
+    runtime.register_sqfop(unary("magazinesAmmoFull", t_object(), "Returns [magazine, ammo, loaded, type, location] for every magazine of the unit: loaded ones first, empty or not (type 1 primary, 2 handgun, 4 secondary, 4096 binocular, location the muzzle), then the non-empty stored ones (type -1, location \"Uniform\"/\"Vest\"/\"Backpack\").", magazines_list_object<magazinesammofull_value>));
+    runtime.register_sqfop(unary("magazinesAmmoFull", t_array(), "magazinesAmmoFull [unit, includeEmpty]: magazinesAmmoFull, with the unit's empty stored magazines when includeEmpty is true.", magazines_list_array<magazinesammofull_value>));
 
     // Clothing and containers
     runtime.register_sqfop(unary("uniform", t_object(), "Returns the class name of the unit's uniform, or \"\".", worn_class<&inv_state::uniform>));

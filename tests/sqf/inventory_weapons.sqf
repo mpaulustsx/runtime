@@ -213,6 +213,32 @@ inv_fnc_newUnit = {
         ["HandGrenade", 1, false, -1, "Vest"],
         ["1Rnd_HE_Grenade_shell", 1, false, -1, "Backpack"]
     ]],
+    // empty magazines in the containers are left out unless [unit, true] asks for them;
+    // an empty loaded magazine still counts for magazinesAmmoFull, the cargo commands list everything
+    ["assertEqual", {
+        private _u = call inv_fnc_newUnit;
+        _u forceAddUniform "U_B_CombatUniform_mcam";
+        _u addWeapon "arifle_MX_F";
+        _u addPrimaryWeaponItem "30Rnd_65x39_caseless_mag";
+        _u setAmmo ["arifle_MX_F", 0];
+        (uniformContainer _u) addMagazineAmmoCargo ["30Rnd_65x39_caseless_mag", 1, 0];
+        (uniformContainer _u) addMagazineAmmoCargo ["30Rnd_65x39_caseless_mag", 1, 12];
+        [
+            magazines _u, magazinesAmmo _u, magazinesAmmoFull _u,
+            magazines [_u, true], magazinesAmmo [_u, true], count magazinesAmmoFull [_u, true], magazinesAmmo [_u, false],
+            magazinesAmmoCargo (uniformContainer _u), uniformMagazines _u
+        ]
+    }, [
+        ["30Rnd_65x39_caseless_mag"],
+        [["30Rnd_65x39_caseless_mag", 12]],
+        [["30Rnd_65x39_caseless_mag", 0, true, 1, "arifle_MX_F"], ["30Rnd_65x39_caseless_mag", 12, false, -1, "Uniform"]],
+        ["30Rnd_65x39_caseless_mag", "30Rnd_65x39_caseless_mag"],
+        [["30Rnd_65x39_caseless_mag", 0], ["30Rnd_65x39_caseless_mag", 12]],
+        3,
+        [["30Rnd_65x39_caseless_mag", 12]],
+        [["30Rnd_65x39_caseless_mag", 0], ["30Rnd_65x39_caseless_mag", 12]],
+        ["30Rnd_65x39_caseless_mag", "30Rnd_65x39_caseless_mag"]
+    ]],
     // removeAllWeapons takes weapons and all magazines, items stay
     ["assertEqual", {
         private _u = call inv_fnc_newUnit;

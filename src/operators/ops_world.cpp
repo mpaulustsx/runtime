@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <chrono>
 
 namespace err = logmessage::runtime;
 using namespace sqf::runtime;
@@ -234,6 +235,8 @@ namespace
         // Mission date [year, month, day, hour, minute]. No mission calendar
         // runs here, so it only changes through setDate.
         std::array<float, 5> date{ 2024.0f, 1.0f, 1.0f, 12.0f, 0.0f };
+        // flyInHeight per object netid (the config's flyInHeight until set).
+        std::unordered_map<size_t, float> fly_in_heights;
         virtual ~world_storage() override {}
     };
 
@@ -738,9 +741,12 @@ namespace
     // flat and empty, so there is no surface but the ground and no free spot
     // to search for: "NONE" and "CAN_COLLIDE" both put the object on the
     // ground (z = 0, any z given is ignored). "FLY" lifts an air vehicle
-    // (isKindOf "Air", so it needs config) that has crew to its config
-    // flyInHeight, 50 m without one. The heading is kept and pitch and bank
-    // are reset, which is what scripts rely on to unflip a vehicle.
+    // that has crew to its flyInHeight: the one a script set with the
+    // flyInHeight command, otherwise its config's, 50 m without one. An air
+    // vehicle is one whose config isKindOf "Air"; without config, one that
+    // a script gave a flyInHeight (only aircraft take one in Arma). The
+    // heading is kept and pitch and bank are reset, which is what scripts
+    // rely on to unflip a vehicle.
     std::optional<float> config_number(runtime& runtime, const object& obj, const std::string& key)
     {
         auto nav = obj.config().navigate(runtime.confighost());
@@ -823,13 +829,37 @@ namespace
             target.y += distance * std::cos(angle);
         }
         target.z = 0;
-        if (special == "FLY" && object_kind_of(runtime, *obj, "Air") && !obj->config().navigate(runtime.confighost()).empty() && has_crew(runtime, obj))
+        if (special == "FLY" && has_crew(runtime, obj))
         {
-            target.z = config_number(runtime, *obj, "flyInHeight").value_or(50.0f);
+            auto& heights = runtime.storage<world_storage>().fly_in_heights;
+            auto set = heights.find(obj->netid());
+            auto has_config = !obj->config().navigate(runtime.confighost()).empty();
+            if (has_config ? object_kind_of(runtime, *obj, "Air") : set != heights.end())
+            {
+                target.z = set != heights.end() ? set->second : config_number(runtime, *obj, "flyInHeight").value_or(50.0f);
+            }
         }
         obj->position(target);
         sqf::operators::world::reset_orientation(runtime, *obj);
         return true;
+    }
+
+    // flyInHeight only steers the AI pilot in Arma. No AI flies here, so
+    // the altitude is stored for setVehiclePosition "FLY" to use; the
+    // forced flag of the array form changes nothing then.
+    value flyinheight_object_scalar(runtime& runtime, value::cref left, value::cref right)
+    {
+        auto obj = object_of(runtime, left);
+        if (!obj) { return {}; }
+        auto height = right.data<d_scalar, float>();
+        runtime.storage<world_storage>().fly_in_heights[obj->netid()] = std::isfinite(height) ? height : 0.0f;
+        return {};
+    }
+    value flyinheight_object_array(runtime& runtime, value::cref left, value::cref right)
+    {
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(runtime, std::array<sqf::runtime::type, 2>{ t_scalar(), t_boolean() })) { return {}; }
+        return flyinheight_object_scalar(runtime, left, arr->at(0));
     }
 
     // = = = = = Bounding boxes = = = = =
@@ -1062,6 +1092,85 @@ namespace
     value nearentities_any_any(runtime& runtime, value::cref left, value::cref right)
     {
         return near_query(runtime, left, right, true);
+    }
+    // findEmptyPosition. No models are loaded, so every object takes the
+    // footprint of its boundingBox approximation: the circle around its
+    // box (half the 2D diagonal). A position is empty when the wanted area
+    // (areaRadius, or the vehicleType's own footprint if that is bigger)
+    // overlaps no such footprint. Moving objects, crew and game logics are
+    // ignored, as are objects outside the world. Candidates are tried on
+    // rings around the center, nearest first and clockwise from north,
+    // out to maxDistance (so the area found lies within areaRadius +
+    // maxDistance); the ring spacing is 1 m, coarser past 50 m so a search
+    // never tries more than ~8000 places.
+    float footprint_radius(bool is_vehicle)
+    {
+        auto box = approximate_box(is_vehicle);
+        return std::hypot(box.second.x - box.first.x, box.second.y - box.first.y) / 2.0f;
+    }
+    bool inside_world(vec3 p)
+    {
+        constexpr float world_size = 15360.0f; // worldSize (ops_object.cpp)
+        return p.x >= 0.0f && p.y >= 0.0f && p.x <= world_size && p.y <= world_size;
+    }
+    value findemptyposition_array_array(runtime& runtime, value::cref left, value::cref right)
+    {
+        auto empty = []() { return value(std::make_shared<d_array>()); };
+        auto center = position_of(runtime, left);
+        if (!center) { return empty(); }
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(runtime, std::array<sqf::runtime::type, 3>{ t_scalar(), t_scalar(), t_string() }, 2)) { return empty(); }
+        auto area_radius = std::max(0.0f, arr->at(0).data<d_scalar, float>());
+        auto max_distance = std::max(0.0f, arr->at(1).data<d_scalar, float>());
+        if (!std::isfinite(area_radius) || !std::isfinite(max_distance)) { return empty(); }
+        if (!inside_world(*center)) { return to_value(*center); }
+        center->z = 0.0f;
+
+        auto wanted = area_radius;
+        auto type = arr->size() > 2 ? arr->at(2).data<d_string, std::string>() : std::string();
+        if (!type.empty())
+        {
+            // A class missing from the config is vehicle-sized, as
+            // createVehicle makes it.
+            auto cfgvehicles = runtime.confighost().root() / "CfgVehicles";
+            auto conf = cfgvehicles.empty() ? cfgvehicles : cfgvehicles / type;
+            auto man = !conf.empty() && (config_kind_of(runtime, conf, "CAManBase") || config_kind_of(runtime, conf, "Man"));
+            wanted = std::max(wanted, footprint_radius(!man));
+        }
+
+        struct obstacle { float x; float y; float reach; };
+        std::vector<obstacle> obstacles;
+        auto vehicle_reach = footprint_radius(true);
+        for (auto& obj : all_objects(runtime))
+        {
+            if (is_crew(*obj) || vlen(obj->velocity()) > 0.0f || object_kind_of(runtime, *obj, "Logic")) { continue; }
+            auto pos = obj->position();
+            if (!inside_world(pos)) { continue; }
+            auto reach = wanted + footprint_radius(obj->is_vehicle());
+            if (std::hypot(pos.x - center->x, pos.y - center->y) > max_distance + wanted + vehicle_reach) { continue; }
+            obstacles.push_back({ pos.x, pos.y, reach });
+        }
+        auto is_empty = [&](float x, float y) {
+            return std::none_of(obstacles.begin(), obstacles.end(), [&](const obstacle& o) { return std::hypot(o.x - x, o.y - y) < o.reach; });
+        };
+
+        auto step = std::max(1.0f, max_distance / 50.0f);
+        std::vector<float> rings;
+        for (float d = 0.0f; d <= max_distance + 0.001f; d += step) { rings.push_back(d); }
+        if (rings.back() < max_distance - 0.001f) { rings.push_back(max_distance); }
+        for (auto d : rings)
+        {
+            auto count = d <= 0.0f ? 1 : std::max(1, static_cast<int>(std::ceil(2.0f * pi * d / step)));
+            for (int i = 0; i < count; ++i)
+            {
+                auto angle = 2.0f * pi * static_cast<float>(i) / static_cast<float>(count);
+                auto x = center->x + d * std::sin(angle);
+                auto y = center->y + d * std::cos(angle);
+                if (!inside_world({ x, y, 0.0f }) || !is_empty(x, y)) { continue; }
+                return to_value(vec3{ clean(x), clean(y), 0.0f });
+            }
+        }
+        return empty();
     }
     value entities_impl(runtime& runtime, const std::vector<std::string>& include, const std::vector<std::string>& exclude, bool include_crew, bool exclude_dead)
     {
@@ -1744,6 +1853,133 @@ namespace
         return right;
     }
 
+    // = = = = = = = = = = = = = = = = Weather = = = = = = = = = = = = = = = =
+    //
+    // No weather is simulated in this headless engine. Overcast, rain, fog
+    // (with its decay and base altitude) and the rainbow are plain values
+    // that the set commands move linearly from where they are to the target
+    // over the transition time, measured on the clock time reads (seconds
+    // since the VM started). A transition time of 0 applies the change at
+    // once, forceWeatherChange completes every pending change, and a new
+    // change of a value starts from wherever the previous one has got to.
+    // The getters read the interpolated value, the forecast getters the
+    // target. The engine never picks random forecasts of its own, so
+    // nothing changes unless a script asks for it. The start values are
+    // those of a new Eden mission: overcast 0.3, no rain, no fog, no rainbow.
+
+    double weather_clock(runtime& runtime)
+    {
+        auto elapsed = std::chrono::system_clock::now() - runtime.runtime_timestamp();
+        return std::chrono::duration<double>(elapsed).count();
+    }
+    struct weather_value
+    {
+        float from;
+        float to;
+        double start = 0;
+        double duration = 0;
+        explicit weather_value(float initial = 0) : from(initial), to(initial) {}
+
+        float at(double now) const
+        {
+            if (duration <= 0 || now >= start + duration) { return to; }
+            auto progress = std::max(0.0, (now - start) / duration);
+            return static_cast<float>(from + (to - from) * progress);
+        }
+        void change(double now, float target, double time)
+        {
+            from = at(now);
+            to = target;
+            start = now;
+            duration = std::isfinite(time) ? std::max(0.0, time) : 0.0;
+        }
+        void finish()
+        {
+            from = to;
+            duration = 0;
+        }
+    };
+    class weather_storage : public sqf::runtime::runtime::datastorage
+    {
+    public:
+        weather_value overcast{ 0.3f };
+        weather_value rain;
+        weather_value fog;
+        weather_value fog_decay;
+        weather_value fog_base;
+        weather_value rainbow;
+        // When the weather change setFog started ends (nextWeatherChange).
+        double next_change = 0;
+        std::array<weather_value*, 6> all() { return { &overcast, &rain, &fog, &fog_decay, &fog_base, &rainbow }; }
+        virtual ~weather_storage() override {}
+    };
+    weather_storage& weather(runtime& runtime) { return runtime.storage<weather_storage>(); }
+    float clamp_to(float value, float min, float max)
+    {
+        if (!std::isfinite(value)) { return min; }
+        return std::clamp(value, min, max);
+    }
+
+    value overcast_(runtime& runtime) { return weather(runtime).overcast.at(weather_clock(runtime)); }
+    value overcastforecast_(runtime& runtime) { return weather(runtime).overcast.to; }
+    value rain_(runtime& runtime) { return weather(runtime).rain.at(weather_clock(runtime)); }
+    value fog_(runtime& runtime) { return weather(runtime).fog.at(weather_clock(runtime)); }
+    value fogforecast_(runtime& runtime) { return weather(runtime).fog.to; }
+    value fogparams_(runtime& runtime)
+    {
+        auto& w = weather(runtime);
+        auto now = weather_clock(runtime);
+        return std::vector<value>{ w.fog.at(now), w.fog_decay.at(now), w.fog_base.at(now) };
+    }
+    value rainbow_(runtime& runtime) { return weather(runtime).rainbow.at(weather_clock(runtime)); }
+    value nextweatherchange_(runtime& runtime)
+    {
+        return static_cast<float>(std::max(0.0, weather(runtime).next_change - weather_clock(runtime)));
+    }
+    value forceweatherchange_(runtime& runtime)
+    {
+        auto& w = weather(runtime);
+        for (auto* v : w.all()) { v->finish(); }
+        w.next_change = 0;
+        return {};
+    }
+    value setovercast_scalar_scalar(runtime& runtime, value::cref left, value::cref right)
+    {
+        weather(runtime).overcast.change(weather_clock(runtime), clamp_to(right.data<d_scalar, float>(), 0, 1), left.data<d_scalar, float>());
+        return {};
+    }
+    value setrain_scalar_scalar(runtime& runtime, value::cref left, value::cref right)
+    {
+        weather(runtime).rain.change(weather_clock(runtime), clamp_to(right.data<d_scalar, float>(), 0, 1), left.data<d_scalar, float>());
+        return {};
+    }
+    value setrainbow_scalar_scalar(runtime& runtime, value::cref left, value::cref right)
+    {
+        weather(runtime).rainbow.change(weather_clock(runtime), clamp_to(right.data<d_scalar, float>(), 0, 1), left.data<d_scalar, float>());
+        return {};
+    }
+    void set_fog(runtime& runtime, float time, float fog, std::optional<float> decay, std::optional<float> base)
+    {
+        auto& w = weather(runtime);
+        auto now = weather_clock(runtime);
+        w.fog.change(now, clamp_to(fog, 0, 1), time);
+        if (decay) { w.fog_decay.change(now, clamp_to(*decay, -1, 1), time); }
+        if (base) { w.fog_base.change(now, clamp_to(*base, -5000, 5000), time); }
+        w.next_change = now + w.fog.duration;
+    }
+    value setfog_scalar_scalar(runtime& runtime, value::cref left, value::cref right)
+    {
+        set_fog(runtime, left.data<d_scalar, float>(), right.data<d_scalar, float>(), {}, {});
+        return {};
+    }
+    value setfog_scalar_array(runtime& runtime, value::cref left, value::cref right)
+    {
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(runtime, t_scalar(), 3)) { return {}; }
+        set_fog(runtime, left.data<d_scalar, float>(), arr->at(0).data<d_scalar, float>(), arr->at(1).data<d_scalar, float>(), arr->at(2).data<d_scalar, float>());
+        return {};
+    }
+
     // = = = = = = = = = = = = = = = = World / config = = = = = = = = = = = = = = = =
 
     value worldname_(runtime& runtime)
@@ -1767,6 +2003,14 @@ namespace
 void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
 {
     using namespace sqf::runtime::sqfop;
+
+    // Netids are never reused: a deleted object's entries could never be
+    // read again.
+    runtime.storage<object::object_storage>().on_destroy([](::sqf::runtime::runtime& runtime, object& obj) {
+        auto& storage = runtime.storage<world_storage>();
+        storage.orientations.erase(obj.netid());
+        storage.fly_in_heights.erase(obj.netid());
+    });
 
     // Control flow
     runtime.register_sqfop(nular("break", "Leaves the innermost loop (for, forEach, while, count, select, findIf, apply, ...) at once; execution continues after the loop statement. count/select/apply then return what they collected so far, findIf -1, other loops nil. Outside of a loop it is ignored with a warning.", break_));
@@ -1831,7 +2075,9 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("selectionNames", t_object(), "Returns the named selections of the object's model. No models are loaded in this headless engine, so this is always [].", selectionnames_object));
     runtime.register_sqfop(binary(4, "selectionNames", t_object(), t_string(), "Returns the named selections of the given LOD (by name) of the object's model. No models are loaded, so this is always [].", selectionnames_object_any));
     runtime.register_sqfop(binary(4, "selectionNames", t_object(), t_scalar(), "Returns the named selections of the given LOD (by resolution) of the object's model. No models are loaded, so this is always [].", selectionnames_object_any));
-    runtime.register_sqfop(binary(4, "setVehiclePosition", t_object(), t_array(), "[position, markers, placement, special]: moves the object to the position (an array or object) or one of the listed markers, picked at random, within the placement radius, upright with its heading kept. The world is flat and empty: the object lands on the ground (z = 0), except that \"FLY\" lifts crewed air vehicles to their flyInHeight (50 m without config). Returns true on success.", setvehicleposition_object_array));
+    runtime.register_sqfop(binary(4, "flyInHeight", t_object(), t_scalar(), "Sets the altitude in meters an aircraft's AI flies at. No AI flies here: the value is stored and setVehiclePosition \"FLY\" lifts the aircraft to it.", flyinheight_object_scalar));
+    runtime.register_sqfop(binary(4, "flyInHeight", t_object(), t_array(), "[altitude, forced]: as the number form. No AI flies here, so forced changes nothing.", flyinheight_object_array));
+    runtime.register_sqfop(binary(4, "setVehiclePosition", t_object(), t_array(), "[position, markers, placement, special]: moves the object to the position (an array or object) or one of the listed markers, picked at random, within the placement radius, upright with its heading kept. The world is flat and empty: the object lands on the ground (z = 0), except that \"FLY\" lifts crewed air vehicles (config kind Air; without config, objects given a flyInHeight) to their flyInHeight (the one the flyInHeight command set, else the config's, 50 m without one). Returns true on success.", setvehicleposition_object_array));
     runtime.register_sqfop(binary(4, "selectionPosition", t_object(), t_string(), "Returns the model space position of a named selection. No models are loaded in this headless engine, so every selection is missing and [0,0,0] is returned, as Arma does for a missing one.", selectionposition_object_any));
     runtime.register_sqfop(binary(4, "selectionPosition", t_object(), t_array(), "Returns the model space position of a named selection, [name, LOD, ...]. No models are loaded in this headless engine, so [0,0,0] is returned, as Arma does for a missing selection.", selectionposition_object_any));
     runtime.register_sqfop(unary("boundingBox", t_object(), "Returns [min, max, boundingSphereDiameter] of the object's box in model space. No 3D models are loaded in this headless engine; this is the same approximation as boundingBoxReal.", boundingbox_object));
@@ -1872,6 +2118,7 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "nearEntities", t_array(), t_scalar(), "Returns the alive entities within the radius (2D) of the position, nearest first.", nearentities_any_any));
     runtime.register_sqfop(binary(4, "nearEntities", t_object(), t_array(), "Returns the alive entities of the type(s) within the radius (2D) of the object, [type or [types], radius], nearest first.", nearentities_any_any));
     runtime.register_sqfop(binary(4, "nearEntities", t_array(), t_array(), "Returns the alive entities of the type(s) within the radius (2D) of the position, [type or [types], radius], nearest first.", nearentities_any_any));
+    runtime.register_sqfop(binary(4, "findEmptyPosition", t_array(), t_array(), "center findEmptyPosition [areaRadius, maxDistance, vehicleType]: the nearest position within maxDistance of the center whose circle of areaRadius (or the vehicleType's footprint, if bigger) overlaps no object, as Position3D, or [] if there is none. No models are loaded: every object takes the footprint of its boundingBox approximation, a class missing from the config is vehicle-sized, and moving objects, crew and logics are ignored. Candidates lie on rings 1 m apart (coarser past 50 m), clockwise from north. Outside the world it returns the center.", findemptyposition_array_array));
     runtime.register_sqfop(unary("entities", t_string(), "Returns all entities of the type (isKindOf, \"\" for all), dead ones included, crew excluded.", entities_string));
     runtime.register_sqfop(unary("entities", t_array(), "Returns all entities matching [includeTypes, excludeTypes, includeCrew, excludeDead].", entities_array));
     runtime.register_sqfop(nular("vehicles", "Returns all vehicles (every object that is not a man).", vehicles_));
@@ -1914,6 +2161,22 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("compileFinal", t_string(), "Compiles the expression like compile. Final (read-only) variables are not modeled in this VM, so the result can still be overwritten.", compilefinal_string));
     runtime.register_sqfop(unary("compileFinal", t_code(), "Returns the code. Final (read-only) variables are not modeled in this VM.", compilefinal_any));
     runtime.register_sqfop(unary("compileFinal", t_hashmap(), "Returns the hashmap. Read-only hashmaps are not modeled in this VM.", compilefinal_any));
+
+    // Weather
+    runtime.register_sqfop(nular("overcast", "Returns the current overcast (0..1). No weather is simulated: it starts at 0.3 (a new Eden mission) and only changes through setOvercast, moving linearly to the target over the transition time on the clock time reads.", overcast_));
+    runtime.register_sqfop(nular("overcastForecast", "Returns the overcast that setOvercast is moving to (the current overcast once no change is pending). The engine never picks random forecasts here.", overcastforecast_));
+    runtime.register_sqfop(nular("rain", "Returns the current rain density (0..1). It starts at 0 and only changes through setRain, moving linearly to the target over the transition time. Rain is not tied to overcast here.", rain_));
+    runtime.register_sqfop(nular("fog", "Returns the current fog density (0..1). It starts at 0 and only changes through setFog, moving linearly to the target over the transition time.", fog_));
+    runtime.register_sqfop(nular("fogForecast", "Returns the fog density that setFog is moving to (the current fog once no change is pending). The engine never picks random forecasts here.", fogforecast_));
+    runtime.register_sqfop(nular("fogParams", "Returns the current fog as [fogValue, fogDecay, fogBase], as set by setFog (all 0 at the start).", fogparams_));
+    runtime.register_sqfop(nular("rainbow", "Returns the current rainbow intensity (0..1). It starts at 0 and only changes through setRainbow.", rainbow_));
+    runtime.register_sqfop(nular("nextWeatherChange", "Returns the seconds left until the weather change setFog started is done (setOvercast does not set it, as in Arma), 0 when none is pending. The engine never schedules random weather changes here.", nextweatherchange_));
+    runtime.register_sqfop(nular("forceWeatherChange", "Completes every pending overcast, rain, fog and rainbow change at once.", forceweatherchange_));
+    runtime.register_sqfop(binary(4, "setOvercast", t_scalar(), t_scalar(), "time setOvercast overcast: moves the overcast (clamped to 0..1) linearly to the value over the given seconds on the clock time reads; 0 changes it at once. A new change starts from the current value.", setovercast_scalar_scalar));
+    runtime.register_sqfop(binary(4, "setRain", t_scalar(), t_scalar(), "time setRain rain: moves the rain density (clamped to 0..1) linearly to the value over the given seconds on the clock time reads; 0 changes it at once. Rain is not tied to overcast here.", setrain_scalar_scalar));
+    runtime.register_sqfop(binary(4, "setFog", t_scalar(), t_scalar(), "time setFog fog: moves the fog density (clamped to 0..1) linearly to the value over the given seconds on the clock time reads; 0 changes it at once. Sets nextWeatherChange to the transition time.", setfog_scalar_scalar));
+    runtime.register_sqfop(binary(4, "setFog", t_scalar(), t_array(), "time setFog [fogValue, fogDecay, fogBase]: like the number form, also moving the decay (-1..1) and the base altitude (-5000..5000 m), read back by fogParams.", setfog_scalar_array));
+    runtime.register_sqfop(binary(4, "setRainbow", t_scalar(), t_scalar(), "time setRainbow rainbow: moves the rainbow intensity (clamped to 0..1) linearly to the value over the given seconds; 0 changes it at once.", setrainbow_scalar_scalar));
 
     // World and config
     runtime.register_sqfop(nular("worldName", "Returns the name of the world. The flat headless world stands in for Altis (see worldSize).", worldname_));

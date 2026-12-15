@@ -1964,6 +1964,54 @@ namespace
         for (auto& e : st.extra_weapons) { out.push_back(e); }
         return strings_value(out);
     }
+    // someAmmo: whether a weapon of the unit/vehicle has ammunition left.
+    // A loaded magazine (or a pylon, which brings its own weapon) with ammo
+    // counts as it is; a carried unit magazine or a turret magazine counts
+    // when one of the weapons takes it. A weapon missing from CfgWeapons
+    // has unknown magazines, so then any magazine with ammo is taken to fit.
+    value someammo_object(runtime& rt, value::cref right)
+    {
+        auto obj = obj_of(right);
+        if (!obj) { return false; }
+        auto& st = state_of(rt, obj);
+        std::vector<std::string> weapons;
+        if (is_unit(rt, obj))
+        {
+            for (auto* w : st.weapons())
+            {
+                if (w->empty()) { continue; }
+                if ((w->mag && w->mag->ammo > 0) || (w->mag2 && w->mag2->ammo > 0)) { return true; }
+                weapons.push_back(w->cls);
+            }
+            weapons.insert(weapons.end(), st.extra_weapons.begin(), st.extra_weapons.end());
+        }
+        else
+        {
+            for (auto& p : st.pylons) { if (!p.mag.cls.empty() && p.mag.ammo > 0) { return true; } }
+            for (auto& tw : st.turret_weapons) { weapons.push_back(tw.cls); }
+        }
+        if (weapons.empty()) { return false; }
+        std::vector<std::string> compatible;
+        bool any_unknown = false;
+        for (auto& w : weapons)
+        {
+            if (cfg_class(rt, "CfgWeapons", w).empty()) { any_unknown = true; continue; }
+            auto mags = vehicle_weapon_magazines(rt, w);
+            compatible.insert(compatible.end(), mags.begin(), mags.end());
+        }
+        auto usable = [&](const magazine_t& m) { return m.ammo > 0 && (any_unknown || contains_lower(compatible, m.cls)); };
+        if (is_unit(rt, obj))
+        {
+            for (auto* ct : st.worn())
+            {
+                if (ct->empty()) { continue; }
+                for (auto& m : ct->cargo->magazines) { if (usable(m)) { return true; } }
+            }
+            return false;
+        }
+        for (auto& tm : st.turret_magazines) { if (usable(tm.mag)) { return true; } }
+        return false;
+    }
     value weaponsitems_object(runtime& rt, value::cref right)
     {
         auto obj = obj_of(right);
@@ -3192,6 +3240,7 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "weaponState", t_object(), t_string(), "unit weaponState weaponOrMuzzle: the state of the given weapon (searched first) or muzzle.", weaponstate_object_string));
     runtime.register_sqfop(binary(4, "ammo", t_object(), t_string(), "Returns the ammo count of the magazine loaded in the given muzzle (weapon class or grenade launcher muzzle) of the unit, or of a vehicle weapon's first compatible turret magazine (needs config), 0 if none.", ammo_object_string));
     runtime.register_sqfop(binary(4, "setAmmo", t_object(), t_array(), "[muzzle, count]: sets the ammo count of the magazine loaded in the given muzzle, clamped to the magazine capacity.", setammo_object_array));
+    runtime.register_sqfop(unary("someAmmo", t_object(), "Returns true when a weapon of the unit or vehicle has ammunition left: a loaded magazine or pylon with ammo, or a carried (unit) or turret (vehicle) magazine with ammo that one of the weapons takes. With a weapon missing from CfgWeapons any magazine is taken to fit. false without weapons and for objNull.", someammo_object));
     runtime.register_sqfop(unary("needReload", t_object(), "Returns 1 when the magazine of the unit's current weapon is empty or missing, 0 otherwise.", needreload_object));
     runtime.register_sqfop(unary("reload", t_object(), "Reloads every empty or unloaded weapon muzzle of the unit from a compatible magazine in its inventory (config list, or a magazine of the same class as the empty one). Instant - nothing is animated in this headless engine.", reload_object));
 

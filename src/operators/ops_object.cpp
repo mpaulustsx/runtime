@@ -81,6 +81,10 @@ namespace
         return true;
     }
 
+    // BIKI distance/distance2D: "1e10 if distance cannot be calculated",
+    // which is what Arma returns for objNull on either side.
+    constexpr float unknown_distance = 1e10f;
+
     value objnull_(runtime& runtime)
     {
         return value(std::make_shared<d_object>());
@@ -401,8 +405,9 @@ namespace
         auto r = right.data<d_array>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // BIKI: 1e10 if the distance cannot be calculated (objNull).
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         if (!r->check_type(runtime, t_scalar(), 2, 3))
         {
@@ -416,8 +421,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // BIKI: 1e10 if the distance cannot be calculated (objNull).
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         if (!l->check_type(runtime, t_scalar(), 2, 3))
         {
@@ -431,13 +437,14 @@ namespace
         auto r = right.data<d_object>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // BIKI: 1e10 if the distance cannot be calculated (objNull).
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         return l->value()->distance3d(r->value());
     }
@@ -457,8 +464,9 @@ namespace
         auto r = right.data<d_array>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // BIKI: 1e10 if the distance cannot be calculated (objNull).
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         if (!r->check_type(runtime, t_scalar(), 2, 3))
         {
@@ -472,8 +480,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // BIKI: 1e10 if the distance cannot be calculated (objNull).
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         if (!l->check_type(runtime, t_scalar(), 2, 3))
         {
@@ -487,13 +496,14 @@ namespace
         auto r = right.data<d_object>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // BIKI: 1e10 if the distance cannot be calculated (objNull).
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return unknown_distance;
         }
         return l->value()->distance2d(r->value());
     }
@@ -783,8 +793,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: objNull for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return value(std::make_shared<d_object>());
         }
         auto obj = r->value();
         // Units are not vehicles, but a unit sitting in one is what vehicle is
@@ -1021,8 +1032,8 @@ namespace
         auto obj = right.data<d_object>();
         if (obj->is_null())
         {
+            // Arma: [] for objNull, no script error.
             runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
-            runtime.__logmsg(err::ReturningEmptyString(runtime.context_active().current_frame().diag_info_from_position()));
             return std::make_shared<d_array>();
         }
         else
@@ -1030,8 +1041,8 @@ namespace
             auto grp = obj->value()->group();
             if (grp->is_null())
             {
-                runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-                runtime.__logmsg(err::ReturningEmptyString(runtime.context_active().current_frame().diag_info_from_position()));
+                // A unit without a group (an agent, a vehicle, a unit whose
+                // group is gone) has no group mates: [] in Arma, no error.
                 return std::make_shared<d_array>();
             }
             else
@@ -1460,8 +1471,9 @@ namespace
         auto obj = right.data<d_object>();
         if (obj->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: 0 for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return 0.0f;
         }
         return obj->value()->direction();
     }
@@ -1482,8 +1494,9 @@ namespace
         auto r = right.data<d_object>();
         if (l->is_null() || r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: 0 for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return 0.0f;
         }
         return bearing_between(l->value()->position(), r->value()->position());
     }
@@ -1492,8 +1505,9 @@ namespace
         auto l = left.data<d_object>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: 0 for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return 0.0f;
         }
         ::sqf::runtime::vec3 to = *right.data<d_array>();
         return bearing_between(l->value()->position(), to);
@@ -1503,8 +1517,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: 0 for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return 0.0f;
         }
         ::sqf::runtime::vec3 from = *left.data<d_array>();
         return bearing_between(from, r->value()->position());

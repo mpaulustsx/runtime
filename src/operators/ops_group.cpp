@@ -62,8 +62,8 @@ namespace
         auto grp = right.data<d_group>();
         if (grp->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            runtime.__logmsg(err::ReturningEmptyString(runtime.context_active().current_frame().diag_info_from_position()));
+            // Arma: [] for grpNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
             return std::make_shared<d_array>();
         }
         else

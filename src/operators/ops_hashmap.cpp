@@ -758,19 +758,11 @@ namespace
             return {};
         }
 
-        // Per the reference, an Array held as a key or a value is
-        // deep-copied along with the hashmap itself - the same rule plain
-        // Array "+" already follows for its own elements - so that editing
-        // one copy's nested array never reaches back into the other's.
-        std::unordered_map<sqf::runtime::value, sqf::runtime::value> hashmap;
-        for (auto& it : source)
-        {
-            auto copy_if_array = [](sqf::runtime::value::cref v) -> sqf::runtime::value {
-                return v.is<t_array>() ? sqf::runtime::value(v.data<d_array>()->copy_deep()) : v;
-            };
-            hashmap[copy_if_array(it.first)] = copy_if_array(it.second);
-        }
-        auto copy = std::make_shared<d_hashmap>(hashmap);
+        // Per the reference, mutable containers (Arrays and HashMaps) held as
+        // keys or values are deep-copied along with the hashmap itself so
+        // editing one copy's nested state never reaches back into the other's.
+        auto copy = std::static_pointer_cast<d_hashmap>(right.data<d_hashmap>()->copy_deep_data());
+        if (!copy) { copy = std::make_shared<d_hashmap>(); }
         value copyValue(copy);
 
         auto found = copy->map().find(value(KEY_CLONE));

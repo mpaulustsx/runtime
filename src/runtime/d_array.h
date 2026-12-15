@@ -92,35 +92,33 @@ namespace sqf
             template<typename TIterator>
             d_array(TIterator begin, TIterator end) : m_value(begin, end) {}
 
-            // Guards against self- or cross-referential array graphs recursing
-            // without bound - same rationale as to_string_sqf()'s guard above
-            // (see its comment). A cycle just gets copied shallow (the
-            // reference to the in-progress array is reused as-is) instead of
-            // being expanded forever.
+        protected:
+            std::shared_ptr<data> do_copy_deep() const override
+            {
+                std::vector<sqf::runtime::value> copy;
+                copy.reserve(m_value.size());
+                for (const auto& val : m_value)
+                {
+                    if (val.data())
+                    {
+                        if (auto cloned = val.data()->copy_deep_data())
+                        {
+                            copy.emplace_back(std::move(cloned));
+                            continue;
+                        }
+                    }
+                    copy.emplace_back(val.data());
+                }
+                return std::make_shared<d_array>(std::move(copy));
+            }
+        public:
+            // Deep-copies this array and any nested mutable containers (arrays
+            // and hashmaps), matching Arma 3's unary `+` semantics. Cycles are
+            // broken safely by data::copy_deep_data().
             std::shared_ptr<d_array> copy_deep() const
             {
-                thread_local std::vector<const d_array*> s_copy_deep_in_progress;
-                if (std::find(s_copy_deep_in_progress.begin(), s_copy_deep_in_progress.end(), this) != s_copy_deep_in_progress.end())
-                {
-                    // Cheat: we can't return `this` here (not a shared_ptr
-                    // we own), so break the cycle with an empty array.
-                    return std::make_shared<d_array>();
-                }
-                s_copy_deep_in_progress.push_back(this);
-                std::vector<sqf::runtime::value> copy;
-                for (auto& val : m_value)
-                {
-                    if (val.is<sqf::runtime::t_array>())
-                    {
-                        copy.emplace_back(val.data<d_array>()->copy_deep());
-                    }
-                    else
-                    {
-                        copy.emplace_back(val.data());
-                    }
-                }
-                s_copy_deep_in_progress.pop_back();
-                return std::make_shared<d_array>(copy);
+                auto copied = std::static_pointer_cast<d_array>(copy_deep_data());
+                return copied ? copied : std::make_shared<d_array>();
             }
 
             // Guards against self- or cross-referential array/hashmap graphs

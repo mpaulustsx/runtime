@@ -35,6 +35,26 @@ namespace sqf
 
                 return other_map == self_map;
             }
+            std::shared_ptr<data> do_copy_deep() const override
+            {
+                std::unordered_map<sqf::runtime::value, sqf::runtime::value> copied;
+                copied.reserve(m_map.size());
+                auto deep_copy_val = [](const sqf::runtime::value& v) -> sqf::runtime::value {
+                    if (v.data())
+                    {
+                        if (auto cloned = v.data()->copy_deep_data())
+                        {
+                            return sqf::runtime::value(std::move(cloned));
+                        }
+                    }
+                    return v;
+                };
+                for (const auto& it : m_map)
+                {
+                    copied[deep_copy_val(it.first)] = deep_copy_val(it.second);
+                }
+                return std::make_shared<d_hashmap>(std::move(copied));
+            }
         public:
             d_hashmap() = default;
             d_hashmap(std::unordered_map<sqf::runtime::value, sqf::runtime::value> map) : m_map(map) {}

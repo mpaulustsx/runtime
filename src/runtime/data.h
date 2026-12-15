@@ -44,7 +44,35 @@ namespace sqf::runtime
         /// <returns>The result of the comparison</returns>
         virtual bool do_equals(std::shared_ptr<data> other, bool invariant) const = 0;
 
+        /// <summary>
+        /// Performs a deep copy for mutable container types (arrays, hashmaps).
+        /// Returns nullptr for immutable/non-container values so callers reuse
+        /// the original shared_ptr.
+        /// </summary>
+        virtual std::shared_ptr<data> do_copy_deep() const { return nullptr; }
+
     public:
+
+        /// <summary>
+        /// Returns a deep copy of mutable containers (arrays, hashmaps) with
+        /// cycle protection, or nullptr when the value should be reused as-is.
+        /// </summary>
+        std::shared_ptr<data> copy_deep_data() const
+        {
+            thread_local std::vector<const data*> s_copy_in_progress;
+            if (std::find(s_copy_in_progress.begin(), s_copy_in_progress.end(), this) != s_copy_in_progress.end())
+            {
+                return nullptr;
+            }
+            struct pop_guard
+            {
+                std::vector<const data*>& stack;
+                ~pop_guard() { stack.pop_back(); }
+            };
+            s_copy_in_progress.push_back(this);
+            pop_guard guard{ s_copy_in_progress };
+            return do_copy_deep();
+        }
 
         /// <summary>
         /// Returns the SQF representation of this datatype.

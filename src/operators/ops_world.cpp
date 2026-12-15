@@ -235,6 +235,8 @@ namespace
         // Mission date [year, month, day, hour, minute]. No mission calendar
         // runs here, so it only changes through setDate.
         std::array<float, 5> date{ 2024.0f, 1.0f, 1.0f, 12.0f, 0.0f };
+        // flyInHeight per object netid (the config's flyInHeight until set).
+        std::unordered_map<size_t, float> fly_in_heights;
         virtual ~world_storage() override {}
     };
 
@@ -739,9 +741,12 @@ namespace
     // flat and empty, so there is no surface but the ground and no free spot
     // to search for: "NONE" and "CAN_COLLIDE" both put the object on the
     // ground (z = 0, any z given is ignored). "FLY" lifts an air vehicle
-    // (isKindOf "Air", so it needs config) that has crew to its config
-    // flyInHeight, 50 m without one. The heading is kept and pitch and bank
-    // are reset, which is what scripts rely on to unflip a vehicle.
+    // that has crew to its flyInHeight: the one a script set with the
+    // flyInHeight command, otherwise its config's, 50 m without one. An air
+    // vehicle is one whose config isKindOf "Air"; without config, one that
+    // a script gave a flyInHeight (only aircraft take one in Arma). The
+    // heading is kept and pitch and bank are reset, which is what scripts
+    // rely on to unflip a vehicle.
     std::optional<float> config_number(runtime& runtime, const object& obj, const std::string& key)
     {
         auto nav = obj.config().navigate(runtime.confighost());
@@ -824,13 +829,37 @@ namespace
             target.y += distance * std::cos(angle);
         }
         target.z = 0;
-        if (special == "FLY" && object_kind_of(runtime, *obj, "Air") && !obj->config().navigate(runtime.confighost()).empty() && has_crew(runtime, obj))
+        if (special == "FLY" && has_crew(runtime, obj))
         {
-            target.z = config_number(runtime, *obj, "flyInHeight").value_or(50.0f);
+            auto& heights = runtime.storage<world_storage>().fly_in_heights;
+            auto set = heights.find(obj->netid());
+            auto has_config = !obj->config().navigate(runtime.confighost()).empty();
+            if (has_config ? object_kind_of(runtime, *obj, "Air") : set != heights.end())
+            {
+                target.z = set != heights.end() ? set->second : config_number(runtime, *obj, "flyInHeight").value_or(50.0f);
+            }
         }
         obj->position(target);
         sqf::operators::world::reset_orientation(runtime, *obj);
         return true;
+    }
+
+    // flyInHeight only steers the AI pilot in Arma. No AI flies here, so
+    // the altitude is stored for setVehiclePosition "FLY" to use; the
+    // forced flag of the array form changes nothing then.
+    value flyinheight_object_scalar(runtime& runtime, value::cref left, value::cref right)
+    {
+        auto obj = object_of(runtime, left);
+        if (!obj) { return {}; }
+        auto height = right.data<d_scalar, float>();
+        runtime.storage<world_storage>().fly_in_heights[obj->netid()] = std::isfinite(height) ? height : 0.0f;
+        return {};
+    }
+    value flyinheight_object_array(runtime& runtime, value::cref left, value::cref right)
+    {
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(runtime, std::array<sqf::runtime::type, 2>{ t_scalar(), t_boolean() })) { return {}; }
+        return flyinheight_object_scalar(runtime, left, arr->at(0));
     }
 
     // = = = = = Bounding boxes = = = = =
@@ -1896,6 +1925,14 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
 {
     using namespace sqf::runtime::sqfop;
 
+    // Netids are never reused: a deleted object's entries could never be
+    // read again.
+    runtime.storage<object::object_storage>().on_destroy([](::sqf::runtime::runtime& runtime, object& obj) {
+        auto& storage = runtime.storage<world_storage>();
+        storage.orientations.erase(obj.netid());
+        storage.fly_in_heights.erase(obj.netid());
+    });
+
     // Control flow
     runtime.register_sqfop(nular("break", "Leaves the innermost loop (for, forEach, while, count, select, findIf, apply, ...) at once; execution continues after the loop statement. count/select/apply then return what they collected so far, findIf -1, other loops nil. Outside of a loop it is ignored with a warning.", break_));
     runtime.register_sqfop(nular("continue", "Skips the rest of the current iteration of the innermost loop (for, forEach, while, count, select, findIf, apply, ...) and continues with the next one. Inside count/select/findIf the skipped iteration counts as false.", continue_));
@@ -1959,7 +1996,9 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("selectionNames", t_object(), "Returns the named selections of the object's model. No models are loaded in this headless engine, so this is always [].", selectionnames_object));
     runtime.register_sqfop(binary(4, "selectionNames", t_object(), t_string(), "Returns the named selections of the given LOD (by name) of the object's model. No models are loaded, so this is always [].", selectionnames_object_any));
     runtime.register_sqfop(binary(4, "selectionNames", t_object(), t_scalar(), "Returns the named selections of the given LOD (by resolution) of the object's model. No models are loaded, so this is always [].", selectionnames_object_any));
-    runtime.register_sqfop(binary(4, "setVehiclePosition", t_object(), t_array(), "[position, markers, placement, special]: moves the object to the position (an array or object) or one of the listed markers, picked at random, within the placement radius, upright with its heading kept. The world is flat and empty: the object lands on the ground (z = 0), except that \"FLY\" lifts crewed air vehicles to their flyInHeight (50 m without config). Returns true on success.", setvehicleposition_object_array));
+    runtime.register_sqfop(binary(4, "flyInHeight", t_object(), t_scalar(), "Sets the altitude in meters an aircraft's AI flies at. No AI flies here: the value is stored and setVehiclePosition \"FLY\" lifts the aircraft to it.", flyinheight_object_scalar));
+    runtime.register_sqfop(binary(4, "flyInHeight", t_object(), t_array(), "[altitude, forced]: as the number form. No AI flies here, so forced changes nothing.", flyinheight_object_array));
+    runtime.register_sqfop(binary(4, "setVehiclePosition", t_object(), t_array(), "[position, markers, placement, special]: moves the object to the position (an array or object) or one of the listed markers, picked at random, within the placement radius, upright with its heading kept. The world is flat and empty: the object lands on the ground (z = 0), except that \"FLY\" lifts crewed air vehicles (config kind Air; without config, objects given a flyInHeight) to their flyInHeight (the one the flyInHeight command set, else the config's, 50 m without one). Returns true on success.", setvehicleposition_object_array));
     runtime.register_sqfop(binary(4, "selectionPosition", t_object(), t_string(), "Returns the model space position of a named selection. No models are loaded in this headless engine, so every selection is missing and [0,0,0] is returned, as Arma does for a missing one.", selectionposition_object_any));
     runtime.register_sqfop(binary(4, "selectionPosition", t_object(), t_array(), "Returns the model space position of a named selection, [name, LOD, ...]. No models are loaded in this headless engine, so [0,0,0] is returned, as Arma does for a missing selection.", selectionposition_object_any));
     runtime.register_sqfop(unary("boundingBox", t_object(), "Returns [min, max, boundingSphereDiameter] of the object's box in model space. No 3D models are loaded in this headless engine; this is the same approximation as boundingBoxReal.", boundingbox_object));

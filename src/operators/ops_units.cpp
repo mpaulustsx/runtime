@@ -67,6 +67,7 @@ namespace
         int cargo_index = -1;           // cargo seats only
         std::vector<float> turret;      // turret seats only (gunner/commander included)
         bool person_turret = false;     // FFV seat
+        bool create_ai = false;         // createVehicleCrew fills it
         bool locked = false;
         std::weak_ptr<object> unit;
     };
@@ -1687,6 +1688,7 @@ namespace
             // A commander seat can be an FFV turret too (Slammer UP), which
             // allTurrets [vehicle, false] leaves out.
             s.person_turret = cfg_num(child, "isPersonTurret", 0) > 0;
+            s.create_ai = !s.person_turret && cfg_num(child, "hasGunner", 1) > 0 && cfg_num(child, "dontCreateAI", 0) <= 0;
             out.push_back(s);
             auto nested = child / "Turrets";
             add_config_turrets(nested, path, out, gunner_taken, commander_taken, depth + 1);
@@ -1699,16 +1701,22 @@ namespace
         auto nav = veh.config().navigate(rt.confighost());
         if (!nav.empty() && nav.is_config_class())
         {
-            if (cfg_num(nav, "hasDriver", 1) > 0) { seat s; s.role = "driver"; out.push_back(s); }
+            if (cfg_num(nav, "hasDriver", 1) > 0)
+            {
+                seat s;
+                s.role = "driver";
+                s.create_ai = cfg_num(nav, "dontCreateAI", 0) <= 0;
+                out.push_back(s);
+            }
             bool gunner_taken = false, commander_taken = false;
             add_config_turrets(nav / "Turrets", {}, out, gunner_taken, commander_taken, 0);
             auto cargo = (int)cfg_num(nav, "transportSoldier", 0);
             for (int i = 0; i < cargo; i++) { seat s; s.role = "cargo"; s.cargo_index = i; out.push_back(s); }
             return out;
         }
-        seat d; d.role = "driver"; out.push_back(d);
-        seat g; g.role = "gunner"; g.turret = { 0 }; out.push_back(g);
-        seat c; c.role = "commander"; c.turret = { 0, 0 }; out.push_back(c);
+        seat d; d.role = "driver"; d.create_ai = true; out.push_back(d);
+        seat g; g.role = "gunner"; g.turret = { 0 }; g.create_ai = true; out.push_back(g);
+        seat c; c.role = "commander"; c.turret = { 0, 0 }; c.create_ai = true; out.push_back(c);
         for (int i = 0; i < 8; i++) { seat s; s.role = "cargo"; s.cargo_index = i; out.push_back(s); }
         return out;
     }
@@ -1925,6 +1933,107 @@ namespace
             }
         }
         return false;
+    }
+    // createVehicleCrew fills every free seat marked create_ai: the driver
+    // (hasDriver) and the non-FFV turrets (hasGunner), unless config
+    // dontCreateAI says no; never cargo. The crewman class is the vehicle's
+    // config crew; without one the usual crewman of the side. The driver
+    // is a LIEUTENANT, the turret crew SERGEANTs, as in Arma.
+    d_side::side vehicle_crew_side(runtime& rt, const object& veh)
+    {
+        switch (static_cast<int>(cfg_num(veh.config().navigate(rt.confighost()), "side", -1)))
+        {
+        case 0: return d_side::side::East;
+        case 1: return d_side::side::West;
+        case 2: return d_side::side::Guerilla;
+        case 3: return d_side::side::Civilian;
+        default: break;
+        }
+        // No config: Arma's class naming (B_ west, O_ east, I_ independent).
+        auto type = to_upper(veh.type_name());
+        if (type.rfind("B_", 0) == 0) { return d_side::side::West; }
+        if (type.rfind("O_", 0) == 0) { return d_side::side::East; }
+        if (type.rfind("I_", 0) == 0) { return d_side::side::Guerilla; }
+        return d_side::side::Civilian;
+    }
+    std::string vehicle_crew_class(runtime& rt, const object& veh, d_side::side side)
+    {
+        auto nav = veh.config().navigate(rt.confighost());
+        auto entry = nav.empty() ? nav : nav / "crew";
+        if (!entry.empty())
+        {
+            if (auto str = entry->value.data_try<d_string>(); str && !str->value().empty()) { return std::string(str->value()); }
+        }
+        switch (side)
+        {
+        case d_side::side::West: return "B_crew_F";
+        case d_side::side::East: return "O_crew_F";
+        case d_side::side::Guerilla: return "I_crew_F";
+        default: return "C_man_1";
+        }
+    }
+    // Crews the free seats into grp (a new group of the given side when
+    // null). Returns the group, or null when no seat needed crew.
+    std::shared_ptr<group> create_vehicle_crew(runtime& rt, const std::shared_ptr<object>& veh, std::shared_ptr<group> grp, d_side::side side)
+    {
+        std::vector<size_t> free;
+        auto& seats = seats_of(rt, *veh);
+        for (size_t i = 0; i < seats.size(); ++i) { if (seats[i].create_ai && seats[i].unit.expired()) { free.push_back(i); } }
+        if (free.empty()) { return {}; }
+        if (!grp)
+        {
+            grp = group::create(rt);
+            grp->side(side);
+        }
+        auto cls = vehicle_crew_class(rt, *veh, grp->side());
+        // Like createUnit, the class config is attached with classname checks on.
+        config conf;
+        auto cfgvehicles = rt.confighost().root() / "CfgVehicles";
+        if (rt.configuration().enable_classname_check && !cfgvehicles.empty())
+        {
+            auto entry = cfgvehicles / cls;
+            if (!entry.empty()) { conf = *entry; }
+        }
+        for (auto i : free)
+        {
+            auto unit = object::create(rt, conf, false, cls);
+            unit->position(veh->position());
+            sqf::operators::units::on_unit_created(rt, unit, grp, 0.5f, seats_of(rt, *veh)[i].role == "driver" ? "LIEUTENANT" : "SERGEANT");
+            seat_unit(rt, veh, seats_of(rt, *veh)[i], unit);
+        }
+        return grp;
+    }
+    std::shared_ptr<object> crew_target(runtime& rt, value::cref v)
+    {
+        auto veh = obj_of(v);
+        if (!veh) { warn_null(rt); return {}; }
+        if (!veh->is_vehicle()) { rt.__logmsg(err::ExpectedVehicleWeak(diag(rt))); return {}; }
+        return veh;
+    }
+    value createvehiclecrew_object(runtime& rt, value::cref right)
+    {
+        auto veh = crew_target(rt, right);
+        if (!veh) { return grp_value({}); }
+        // An occupied vehicle gets its missing crew in its own group.
+        std::shared_ptr<group> existing;
+        auto cmdr = effective_commander(rt, *veh);
+        if (cmdr && cmdr != veh) { existing = group_of(*cmdr); }
+        auto grp = create_vehicle_crew(rt, veh, existing, vehicle_crew_side(rt, *veh));
+        return grp_value(grp ? grp : existing);
+    }
+    value createvehiclecrew_group_object(runtime& rt, value::cref left, value::cref right)
+    {
+        auto grp = grp_of(left);
+        if (!grp) { warn_null(rt); return grp_value({}); }
+        auto veh = crew_target(rt, right);
+        if (!veh) { return grp_value({}); }
+        return grp_value(create_vehicle_crew(rt, veh, grp, grp->side()));
+    }
+    value createvehiclecrew_side_object(runtime& rt, value::cref left, value::cref right)
+    {
+        auto veh = crew_target(rt, right);
+        if (!veh) { return grp_value({}); }
+        return grp_value(create_vehicle_crew(rt, veh, nullptr, left.data<d_side>()->value()));
     }
     value moveout_object(runtime& rt, value::cref right)
     {
@@ -3806,6 +3915,9 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "moveInCargo", t_object(), t_object(), "Moves the unit into the first free cargo seat at once (and assigns it there).", moveincargo_object_object));
     runtime.register_sqfop(binary(4, "moveInCargo", t_object(), t_array(), "Moves the unit into the given cargo seat, [vehicle, cargoIndex], at once (and assigns it there).", moveincargo_object_array));
     runtime.register_sqfop(binary(4, "moveInTurret", t_object(), t_array(), "Moves the unit into the turret, [vehicle, turretPath], at once (and assigns it there).", moveinturret_object_array));
+    runtime.register_sqfop(unary("createVehicleCrew", t_object(), "Creates the crew of the vehicle: a driver (hasDriver, as LIEUTENANT) and a gunner for every non-FFV turret (hasGunner, as SERGEANT), skipping config dontCreateAI seats, taken seats and cargo, of the vehicle config's crew class (without config the crewman of its side: config side or B_/O_/I_ class prefix, else civilian; the generic layout crews driver, gunner and commander). Crew of an occupied vehicle joins that crew's group, else a new group of the vehicle's side. Returns the crew's group, grpNull when there is none. The vehicle is not added to the group.", createvehiclecrew_object));
+    runtime.register_sqfop(binary(4, "createVehicleCrew", t_group(), t_object(), "group createVehicleCrew vehicle: as createVehicleCrew vehicle, with the crew put into the given group. Returns the group, or grpNull when no seat needed crew.", createvehiclecrew_group_object));
+    runtime.register_sqfop(binary(4, "createVehicleCrew", t_side(), t_object(), "side createVehicleCrew vehicle: as createVehicleCrew vehicle, with the crew in a new group of the given side. Returns the group, or grpNull when no seat needed crew.", createvehiclecrew_side_object));
     runtime.register_sqfop(binary(4, "moveInAny", t_object(), t_object(), "Moves the unit into the first free, unlocked seat (driver, commander, gunner, turrets, cargo). Returns true on success; false for a locked vehicle or when no seat is free.", moveinany_object_object));
     runtime.register_sqfop(unary("moveOut", t_object(), "Moves the unit out of its vehicle at once; it stands at the vehicle's position. The seat assignment is kept.", moveout_object));
     runtime.register_sqfop(binary(4, "assignAsDriver", t_object(), t_object(), "Assigns the unit as the vehicle's driver (see assignedVehicleRole/orderGetIn).", assignas_role<0>));

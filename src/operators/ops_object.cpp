@@ -178,8 +178,9 @@ namespace
         auto veh = right.data<d_object>();
         if (veh->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [0,0,0] for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f });
         }
         auto pos = veh->value()->position();
         auto arr = std::make_shared<d_array>();
@@ -211,8 +212,9 @@ namespace
         auto veh = right.data<d_object>();
         if (veh->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [0,0,0] for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f });
         }
         auto vel = veh->value()->velocity();
         auto arr = std::make_shared<d_array>();
@@ -545,8 +547,9 @@ namespace
         {
             if (arr->at(0).data<d_object>()->is_null())
             {
-                runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-                return {};
+                // Nothing is near objNull; Arma raises no script error.
+                runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+                return std::make_shared<d_array>();
             }
             position = arr->at(0).data<d_object>()->value()->position();
         }
@@ -724,7 +727,7 @@ namespace
         auto r = right.data<d_scalar, float>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
             return {};
         }
         l->value()->damage(r);
@@ -736,8 +739,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: 0 for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return 0.0f;
         }
         return r->value()->damage();
     }
@@ -756,8 +760,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [] for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>();
         }
         auto arr = std::make_shared<d_array>();
         auto obj = r->value();
@@ -815,8 +820,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: objNull for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return value(std::make_shared<d_object>());
         }
         return value(r->value()->parent_object());
     }
@@ -825,8 +831,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: objNull for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return value(std::make_shared<d_object>());
         }
         auto obj = r->value();
         if (!obj->is_vehicle())
@@ -841,8 +848,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: objNull for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return value(std::make_shared<d_object>());
         }
         auto obj = r->value();
         if (!obj->is_vehicle())
@@ -857,8 +865,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: objNull for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return value(std::make_shared<d_object>());
         }
         auto obj = r->value();
         if (!obj->is_vehicle())
@@ -873,8 +882,9 @@ namespace
         auto l = left.data<d_object>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: false when either side is objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return false;
         }
         if (l->value()->is_vehicle())
         {
@@ -885,8 +895,8 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return false;
         }
         if (!r->value()->is_vehicle())
         {
@@ -913,8 +923,9 @@ namespace
         auto r = right.data<d_object>();
         if (r->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: "" for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return ""s;
         }
         return r->value()->varname();
     }
@@ -923,7 +934,7 @@ namespace
         auto l = left.data<d_object>();
         if (l->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
             return {};
         }
         auto r = right.data<d_string, std::string>();
@@ -1603,8 +1614,9 @@ namespace
         auto obj = right.data<d_object>();
         if (obj->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [[0,0,0],[0,0,0],0] for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>(std::vector<value>{ std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f }), std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f }), 0.0f });
         }
         return boundingboxreal_of(obj);
     }
@@ -1617,8 +1629,9 @@ namespace
         auto obj = left.data<d_object>();
         if (obj->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [[0,0,0],[0,0,0],0] for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>(std::vector<value>{ std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f }), std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f }), 0.0f });
         }
         return boundingboxreal_of(obj);
     }
@@ -1627,8 +1640,9 @@ namespace
         auto obj = right.data<d_object>();
         if (obj->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [0,0,0] for objNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f });
         }
         bool is_vehicle = obj->value()->is_vehicle();
         auto arr = std::make_shared<d_array>();
@@ -1740,8 +1754,9 @@ namespace
         auto loc = right.data<d_location>();
         if (loc->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: [0,0,0] for locationNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_array>(std::vector<value>{ 0.0f, 0.0f, 0.0f });
         }
         auto pos = loc->value()->position();
         auto arr = std::make_shared<d_array>();
@@ -1767,8 +1782,9 @@ namespace
         auto loc = right.data<d_location>();
         if (loc->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: "" for locationNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return ""s;
         }
         return value(std::string(loc->value()->type()));
     }

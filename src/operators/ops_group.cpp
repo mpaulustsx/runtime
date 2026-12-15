@@ -48,8 +48,8 @@ namespace
         auto grp = right.data<d_group>();
         if (grp->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            runtime.__logmsg(err::ReturningEmptyString(runtime.context_active().current_frame().diag_info_from_position()));
+            // Arma: "" for grpNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
             return "";
         }
         else
@@ -76,9 +76,10 @@ namespace
         auto grp = right.data<d_group>();
         if (grp->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            runtime.__logmsg(err::ReturningEmptyString(runtime.context_active().current_frame().diag_info_from_position()));
-            return std::make_shared<d_array>();
+            // Nothing to delete; Arma raises no script error. deleteGroup
+            // returns Nothing.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return {};
         }
         else if (grp->value()->empty())
         {
@@ -103,9 +104,9 @@ namespace
         auto grp = right.data<d_group>();
         if (grp->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            runtime.__logmsg(err::ReturningNil(runtime.context_active().current_frame().diag_info_from_position()));
-            return {};
+            // Arma: sideUnknown for grpNull, no script error.
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
+            return std::make_shared<d_side>(d_side::side::Unknown);
         }
         else
         {
@@ -140,8 +141,7 @@ namespace
         auto grp = right.data<d_group>();
         if (grp->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            runtime.__logmsg(err::ReturningEmptyArray(runtime.context_active().current_frame().diag_info_from_position()));
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
             return std::make_shared<d_array>();
         }
         auto scope = std::static_pointer_cast<value_scope>(grp->value());
@@ -161,8 +161,7 @@ namespace
         auto grp = left.data<d_group>();
         if (grp->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            runtime.__logmsg(err::ReturningNil(runtime.context_active().current_frame().diag_info_from_position()));
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
             return {};
         }
         auto scope = std::static_pointer_cast<value_scope>(grp->value());
@@ -182,8 +181,7 @@ namespace
         auto grp = left.data<d_group>();
         if (grp->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
-            runtime.__logmsg(err::ReturningNil(runtime.context_active().current_frame().diag_info_from_position()));
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
             return {};
         }
         auto scope = std::static_pointer_cast<value_scope>(grp->value());
@@ -215,7 +213,7 @@ namespace
         auto grp = left.data<d_group>();
         if (grp->is_null())
         {
-            runtime.__logmsg(err::ExpectedNonNullValue(runtime.context_active().current_frame().diag_info_from_position()));
+            runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
             return {};
         }
         auto scope = std::static_pointer_cast<value_scope>(grp->value());

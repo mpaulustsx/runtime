@@ -35,5 +35,36 @@
         private _r = [units grpNull, units objNull, units _agent, units group objNull];
         deleteVehicle _agent;
         _r
-    }], [[], [], [], []]]
+    }], [[], [], [], []]],
+    ["assertEqual", ["object getters with objNull return Arma's defaults", {
+        [
+            getPos objNull, position objNull, getPosATL objNull, velocity objNull,
+            damage objNull, getDammage objNull, crew objNull,
+            isNull objectParent objNull, isNull driver objNull, isNull gunner objNull, isNull commander objNull,
+            vehicleVarName objNull,
+            boundingBoxReal objNull, boundingCenter objNull,
+            nearestObjects [objNull, [], 100]
+        ]
+    }], [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], 0, 0, [], true, true, true, true, "", [[0, 0, 0], [0, 0, 0], 0], [0, 0, 0], []]],
+    ["assertEqual", ["in with objNull is false", {
+        private _veh = "B_Truck_01_transport_F" createVehicle [7000, 7000, 0];
+        private _unit = (createGroup west) createUnit ["B_Soldier_F", [7000, 7000, 0], [], 0, "NONE"];
+        private _r = [objNull in _veh, _unit in objNull, objNull in objNull];
+        deleteVehicle _unit;
+        deleteVehicle _veh;
+        _r
+    }], [false, false, false]],
+    ["assertEqual", ["object setters with objNull do nothing", {
+        objNull setDamage 1;
+        objNull setVehicleVarName "x";
+        true
+    }], true],
+    ["assertEqual", ["group commands with grpNull return Arma's defaults", {
+        deleteGroup grpNull;
+        grpNull setVariable ["a", 1];
+        [groupId grpNull, side grpNull, allVariables grpNull, isNil { grpNull getVariable "a" }]
+    }], ["", sideUnknown, [], true]],
+    ["assertEqual", ["location getters with locationNull return Arma's defaults", {
+        [getPos locationNull, position locationNull, type locationNull]
+    }], [[0, 0, 0], [0, 0, 0], ""]]
 ]

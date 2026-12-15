@@ -28,6 +28,7 @@
 
 
 #include <cstdlib>
+#include <utility>
 #include <algorithm>
 #include <cctype>
 
@@ -39,6 +40,20 @@ using namespace std::string_literals;
 
 namespace
 {
+    // Random offset for the placement radius of createVehicle, createUnit
+    // and createAgent: uniform over the disc of that radius, so the object
+    // ends up within it as in Arma. A radius that is not a positive finite
+    // number places it exactly. (std::rand() % int(radius * 2) used to be
+    // a modulo by zero, and a SIGFPE, for any radius below 0.5.)
+    std::pair<float, float> placement_offset(float radius)
+    {
+        if (!(radius > 0) || !std::isfinite(radius)) { return { 0.0f, 0.0f }; }
+        auto unit = []() { return static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX); };
+        auto distance = radius * std::sqrt(unit());
+        auto angle = unit() * 6.28318530718f;
+        return { distance * std::cos(angle), distance * std::sin(angle) };
+    }
+
     value objnull_(runtime& runtime)
     {
         return value(std::make_shared<d_object>());
@@ -100,15 +115,10 @@ namespace
             }
         }
         auto veh = object::create(runtime, conf, true);
-        // radius==0 (a valid, common call meaning "spawn exactly here, no
-        // scatter") makes the modulus below zero, which is UB / SIGFPEs on
-        // this platform - matches the radius>0 guard used elsewhere in this
-        // file (see the createUnit array-form scatter below).
-        float scatterX = radius > 0 ? static_cast<float>((std::rand() % static_cast<int>(radius * 2)) - radius) : 0.0f;
-        float scatterY = radius > 0 ? static_cast<float>((std::rand() % static_cast<int>(radius * 2)) - radius) : 0.0f;
+        auto scatter = placement_offset(radius);
         veh->position({
-            position->at(0).data<d_scalar, float>() + scatterX,
-            position->at(1).data<d_scalar, float>() + scatterY,
+            position->at(0).data<d_scalar, float>() + scatter.first,
+            position->at(1).data<d_scalar, float>() + scatter.second,
             position->at(2).data<d_scalar, float>()
             });
         return std::make_shared<d_object>(veh);
@@ -306,15 +316,10 @@ namespace
             }
         }
         auto veh = object::create(runtime, conf, false);
-        // radius==0 (a valid, common call meaning "spawn exactly here, no
-        // scatter") makes the modulus below zero, which is UB / SIGFPEs on
-        // this platform - matches the radius>0 guard used elsewhere in this
-        // file (see the createUnit array-form scatter below).
-        float scatterX = radius > 0 ? static_cast<float>((std::rand() % static_cast<int>(radius * 2)) - radius) : 0.0f;
-        float scatterY = radius > 0 ? static_cast<float>((std::rand() % static_cast<int>(radius * 2)) - radius) : 0.0f;
+        auto scatter = placement_offset(radius);
         veh->position({
-            position->at(0).data<d_scalar, float>() + scatterX,
-            position->at(1).data<d_scalar, float>() + scatterY,
+            position->at(0).data<d_scalar, float>() + scatter.first,
+            position->at(1).data<d_scalar, float>() + scatter.second,
             position->size() > 2 ? position->at(2).data<d_scalar, float>() : 0.0f
             });
         sqf::operators::units::on_unit_created(runtime, veh, grp->is_null() ? nullptr : grp->value(), 0.5f, "PRIVATE");
@@ -1230,14 +1235,10 @@ namespace
             }
         }
         auto agent = object::create(runtime, conf, false);
-        // Guard against radius == 0 - std::rand() % 0 is undefined behavior,
-        // and createAgent 0 (an exact spawn point, no scatter) is the
-        // common case for a mod placing a specific NPC.
-        float offX = radius > 0 ? static_cast<float>((std::rand() % static_cast<int>(radius * 2)) - radius) : 0.0f;
-        float offY = radius > 0 ? static_cast<float>((std::rand() % static_cast<int>(radius * 2)) - radius) : 0.0f;
+        auto scatter = placement_offset(radius);
         agent->position({
-            position->at(0).data<d_scalar, float>() + offX,
-            position->at(1).data<d_scalar, float>() + offY,
+            position->at(0).data<d_scalar, float>() + scatter.first,
+            position->at(1).data<d_scalar, float>() + scatter.second,
             position->size() > 2 ? position->at(2).data<d_scalar, float>() : 0.0f
             });
         sqf::operators::units::mark_agent(runtime, agent);

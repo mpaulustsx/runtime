@@ -120,3 +120,9 @@ foreach(scenario runtime_error unimplemented suppress compile_check escaping tru
         set_tests_properties("cli.report.${scenario}" PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED")
     endif()
 endforeach()
+
+# Placement radius of createUnit/createVehicle/createAgent: a radius below
+# 0.5 used to be a modulo by zero that killed the VM with SIGFPE.
+add_cli_test(units.placement_radius EXIT 0
+    STDOUT "\\[DIAG_LOG\\] \\[placed,true,true,true,true\\]$"
+    ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/placement_radius.sqf)

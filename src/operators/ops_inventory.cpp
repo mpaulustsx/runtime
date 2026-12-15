@@ -602,6 +602,15 @@ namespace
             }
             sweep_at = std::max<size_t>(256, states.size() * 2);
         }
+        // Every new state goes in here, so that the table cannot grow
+        // without bound: replacing a uniform and asking for its container
+        // in a loop adds a container state (and its handle) each time,
+        // while the replaced ones expire.
+        void insert(const std::shared_ptr<object>& obj, std::shared_ptr<inv_state> state)
+        {
+            if (states.size() >= sweep_at) { sweep(); }
+            states[obj->netid()] = { obj, std::move(state) };
+        }
     };
 #pragma endregion
 
@@ -890,9 +899,8 @@ namespace
         auto& storage = rt.storage<inventory_storage>();
         auto it = storage.states.find(obj->netid());
         if (it != storage.states.end()) { return *it->second.state; }
-        if (storage.states.size() >= storage.sweep_at) { storage.sweep(); }
         auto state = std::make_shared<inv_state>();
-        storage.states[obj->netid()] = { obj, state };
+        storage.insert(obj, state);
         state->unit = !obj->is_vehicle();
         if (!obj->config().is_null())
         {
@@ -924,7 +932,7 @@ namespace
         rt.storage<object::object_storage>().erase(obj);
         auto state = std::make_shared<inv_state>();
         state->cargo = c.cargo;
-        rt.storage<inventory_storage>().states[obj->netid()] = { obj, state };
+        rt.storage<inventory_storage>().insert(obj, state);
         c.obj = obj;
         return obj;
     }

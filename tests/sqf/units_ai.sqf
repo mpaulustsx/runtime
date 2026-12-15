@@ -35,6 +35,9 @@
     ["assertEqual", ["setSpeedMode is read back", { _u setSpeedMode "LIMITED"; speedMode _g }], "LIMITED"],
     ["assertNil",   ["setFormDir is accepted", { _g setFormDir 90 }]],
     ["assertNil",   ["setFormDir unit form is accepted", { _u setFormDir 90 }]],
+    ["assertNil",   ["enableGunLights group form is accepted", { _g enableGunLights "forceOn" }]],
+    ["assertNil",   ["enableGunLights unit form is accepted", { _u enableGunLights "auto" }]],
+    ["assertNil",   ["enableGunLights legacy Boolean form is accepted", { _g enableGunLights false }]],
 
     // ---- skill
     ["assertEqual", ["skill defaults to 0.5", { skill _u }], 0.5],

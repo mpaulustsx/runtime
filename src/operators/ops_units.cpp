@@ -211,6 +211,7 @@ namespace
         std::string speed_mode = "NORMAL";
         float fleeing = 0.5f;
         float form_dir = 0;
+        std::string gun_lights = "Auto";    // enableGunLights: "Auto", "ForceOn" or "ForceOff"
         bool lock_wp = false;
         bool delete_when_empty = false;
         bool dynamic_simulation = false;
@@ -1070,6 +1071,29 @@ namespace
         auto grp = group_of_any(rt, obj);
         if (!grp) { warn(rt, cmd, "The unit has no group, ignored."); }
         return grp;
+    }
+
+    // enableGunLights: the group's gun light mode, a unit meaning its group.
+    // Stored only: there is no AI to switch lights on or off, and Arma has no
+    // command that reads the mode back. The pre-Arma 3 Boolean form maps to
+    // ForceOn/ForceOff.
+    value enablegunlights_any(runtime& rt, value::cref left, value::cref right)
+    {
+        std::string mode;
+        if (right.is<t_boolean>())
+        {
+            mode = bool_of(right) ? "ForceOn" : "ForceOff";
+        }
+        else
+        {
+            auto upper = to_upper(str_of(right));
+            if (upper == "AUTO") { mode = "Auto"; }
+            else if (upper == "FORCEON") { mode = "ForceOn"; }
+            else if (upper == "FORCEOFF") { mode = "ForceOff"; }
+            else { warn(rt, "enableGunLights", "Unknown mode '" + str_of(right) + "', ignored."); return {}; }
+        }
+        if (auto grp = order_target_group(rt, "enableGunLights", left)) { state(rt, *grp).gun_lights = mode; }
+        return {};
     }
 
     // --------------------------------------------------------------- skill
@@ -3537,6 +3561,10 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("speedMode", t_group(), "Returns the group's speed mode (default NORMAL).", getmode_any<group_mode::speed>));
     runtime.register_sqfop(binary(4, "setFormDir", t_object(), t_scalar(), "Sets the formation direction of the unit's group. Stored only: no formation is simulated.", setformdir_any));
     runtime.register_sqfop(binary(4, "setFormDir", t_group(), t_scalar(), "Sets the group's formation direction. Stored only: no formation is simulated.", setformdir_any));
+    runtime.register_sqfop(binary(4, "enableGunLights", t_group(), t_string(), "Sets the group's gun light mode: \"Auto\", \"ForceOn\" or \"ForceOff\" (case-insensitive). Stored only: there is no AI to switch lights.", enablegunlights_any));
+    runtime.register_sqfop(binary(4, "enableGunLights", t_object(), t_string(), "Sets the gun light mode of the unit's group: \"Auto\", \"ForceOn\" or \"ForceOff\" (case-insensitive). Stored only: there is no AI to switch lights.", enablegunlights_any));
+    runtime.register_sqfop(binary(4, "enableGunLights", t_group(), t_boolean(), "Legacy form: true is \"ForceOn\", false \"ForceOff\" for the group. Stored only: there is no AI to switch lights.", enablegunlights_any));
+    runtime.register_sqfop(binary(4, "enableGunLights", t_object(), t_boolean(), "Legacy form: true is \"ForceOn\", false \"ForceOff\" for the unit's group. Stored only: there is no AI to switch lights.", enablegunlights_any));
     runtime.register_sqfop(binary(4, "setSkill", t_object(), t_scalar(), "Sets the unit's general skill (0..1); all sub-skills follow it.", setskill_object_scalar));
     runtime.register_sqfop(binary(4, "setSkill", t_object(), t_array(), "Sets one sub-skill, [skillName, value].", setskill_object_array));
     runtime.register_sqfop(unary("skill", t_object(), "Returns the unit's general skill (default 0.5).", skill_object));

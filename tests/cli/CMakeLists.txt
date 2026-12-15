@@ -133,15 +133,16 @@ add_cli_test(units.placement_radius EXIT 0
     STDOUT "\\[DIAG_LOG\\] \\[placed,true,true,true,true\\]$"
     ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/placement_radius.sqf)
 
-# lockWP: every valid form runs without a warning (the Object form used to
-# hit the NOT IMPLEMENTED stub), objNull and groupless units are a warning
-# each.
+# lockWP and enableGunLights: every valid form runs without a warning (they
+# used to hit the NOT IMPLEMENTED stub), objNull, grpNull, groupless units
+# and unknown modes are a warning each.
 add_cli_test(units.group_orders EXIT 0
     STDOUT "\\[DIAG_LOG\\] valid forms done$"
     REJECT "\\[WRN\\]|\\[ERR\\]|NOT IMPLEMENTED"
     ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/group_orders.sqf)
 add_cli_test(units.group_orders_invalid EXIT 0
     STDOUT "\\[WRN\\] .*group_orders_invalid\\.sqf.*\\[lockWP\\] The unit has no group, ignored\\.$"
+           "\\[WRN\\] .*group_orders_invalid\\.sqf.*\\[enableGunLights\\] Unknown mode 'dim', ignored\\.$"
            "\\[DIAG_LOG\\] invalid forms done$"
     ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/group_orders_invalid.sqf)
 

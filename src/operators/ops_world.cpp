@@ -1040,10 +1040,11 @@ namespace
         std::vector<std::pair<float, std::shared_ptr<object>>> found;
         for (auto& obj : all_objects(runtime))
         {
-            // nearEntities: alive units and vehicles only, crew is reported
-            // through its vehicle. Its search area is a circle, nearObjects'
-            // a sphere.
-            if (entities_only && (!obj->alive() || is_crew(*obj))) { continue; }
+            // Crew is reported through its vehicle: neither command finds
+            // units sitting in one. nearEntities: alive units and vehicles
+            // only. Its search area is a circle, nearObjects' a sphere.
+            if (is_crew(*obj)) { continue; }
+            if (entities_only && !obj->alive()) { continue; }
             auto distance = entities_only ? obj->distance2d(*center) : obj->distance3d(*center);
             if (distance > radius) { continue; }
             if (!object_kind_of_any(runtime, *obj, types)) { continue; }
@@ -1891,6 +1892,11 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
 bool sqf::operators::world::is_kind_of(::sqf::runtime::runtime& runtime, const ::sqf::types::object& obj, std::string_view type)
 {
     return object_kind_of(runtime, obj, type);
+}
+
+bool sqf::operators::world::is_crew(const ::sqf::types::object& obj)
+{
+    return ::is_crew(obj);
 }
 
 void sqf::operators::world::reset_orientation(::sqf::runtime::runtime& runtime, const ::sqf::types::object& obj)

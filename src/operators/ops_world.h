@@ -35,6 +35,13 @@ namespace sqf
             bool is_kind_of(::sqf::runtime::runtime& runtime, const ::sqf::types::object& obj, std::string_view type);
 
             /// <summary>
+            /// Whether the object sits in a vehicle. The world object queries
+            /// (nearObjects, nearestObjects, nearEntities, ...) do not report
+            /// such units on their own, only through their vehicle.
+            /// </summary>
+            bool is_crew(const ::sqf::types::object& obj);
+
+            /// <summary>
             /// Forgets the pitch/bank stored by setVectorDir/Up/DirAndUp, so
             /// the object is upright again (setDir resets pitch and bank).
             /// </summary>

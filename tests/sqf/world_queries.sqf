@@ -156,6 +156,28 @@
         deleteVehicle _b;
         _r
     }], [true, true, true, true, [], []]],
+    ["assertEqual", ["object queries do not find units sitting in a vehicle", {
+        private _veh = "B_Truck_01_transport_F" createVehicle [7000, 7000, 0];
+        private _unit = (createGroup west) createUnit ["B_Soldier_F", [7001, 7000, 0], [], 0, "NONE"];
+        _unit moveInDriver _veh;
+        private _mounted = [
+            vehicle _unit isEqualTo _veh,
+            nearestObjects [[7000, 7000, 0], ["Man"], 10],
+            nearestObjects [[7000, 7000, 0], [], 10, true] isEqualTo [_veh],
+            [7000, 7000, 0] nearObjects ["CAManBase", 10],
+            ([7000, 7000, 0] nearObjects 10) isEqualTo [_veh],
+            isNull nearestObject [[7000, 7000, 0], "B_Soldier_F"]
+        ];
+        moveOut _unit;
+        _unit setPos [7001, 7000, 0];
+        private _dismounted = [
+            nearestObjects [[7000, 7000, 0], ["Man"], 10] isEqualTo [_unit],
+            ([7000, 7000, 0] nearObjects ["CAManBase", 10]) isEqualTo [_unit]
+        ];
+        deleteVehicle _unit;
+        deleteVehicle _veh;
+        [_mounted, _dismounted]
+    }], [[true, [], true, [], true, true], [true, true]]],
     ["assertEqual", ["boundingBoxReal includes the bounding sphere diameter", {
         private _a = "Box_F" createVehicle [7000, 7000, 0];
         private _bb = boundingBoxReal _a;

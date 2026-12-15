@@ -580,6 +580,8 @@ namespace
             std::array<float, 2> position2d{ position.x, position.y };
             for (auto& object : runtime.storage<object::object_storage>())
             {
+                // Units in vehicles are only found through their vehicle.
+                if (sqf::operators::world::is_crew(*object)) continue;
                 if (object->distance2d(position2d) > radius) continue;
 
                 bool match = filterarr->empty() || std::any_of(filterarr->begin(), filterarr->end(), [&runtime, &object](value::cref value) {
@@ -596,6 +598,7 @@ namespace
         {
             for (auto& object : runtime.storage<object::object_storage>())
             {
+                if (sqf::operators::world::is_crew(*object)) continue;
                 if (object->distance3d(position) > radius) continue;
                 
                 bool match = filterarr->empty() || std::any_of(filterarr->begin(), filterarr->end(), [&runtime, &object](value::cref value) {

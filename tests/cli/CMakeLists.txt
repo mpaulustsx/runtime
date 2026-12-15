@@ -116,6 +116,16 @@ add_cli_test(break.outside_loop EXIT 0
            "\\[DIAG_LOG\\] after break in a function$"
     ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/break_outside_loop.sqf)
 
+# The artillery tests with classname checks on, so the battery takes its
+# loadout and turret maxElev from CfgVehicles (run.inventory_artillery_config
+# covers the same file without them)
+add_cli_test(artillery_config.classname_checks EXIT 0
+    STDOUT "\\[DIAG_LOG\\] 12 out of 12 tests passed\\.$"
+    REJECT "\\[(ERR|WRN)\\]"
+    ARGS ${RUN} -c --max-runtime 1000 -v "${CLI_TESTS_DIR}/..|/sqfvm_tests"
+         --input-sqf ${CLI_TESTS_DIR}/../framework.sqf --input-config ${CLI_TESTS_DIR}/../config.cpp
+         --sqf "\"/sqfvm_tests/sqf/inventory_artillery_config.sqf\" call test_fnc_run_from_file")
+
 # Inventory side table: states of replaced containers must not pile up.
 # sqfvm itself runs in less than 50 MB; without the sweep this loop needs
 # about 390 MB and dies with std::bad_alloc under the limit. Linux only:

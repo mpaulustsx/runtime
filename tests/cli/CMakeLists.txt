@@ -59,6 +59,15 @@ add_cli_test(stacktrace.unstarted_frames EXIT 0
     REJECT "\\[DIAG_LOG\\] never reached"
     ARGS ${RUN} -i ${CLI_SCRIPTS}/stacktrace_unstarted_frames.sqf)
 
+# An error in a UI event handler is logged with its stack trace and ends only
+# the handler; it still counts for --fail-on-error
+add_cli_test(ui.handler_error EXIT 1
+    STDOUT "\\[ERR\\] .*ui_handler_error\\.sqf.*exceeds the available range"
+           "\\[FAT\\] .*Stacktrace:< +1 of [0-9]+> .*ui_handler_error\\.sqf"
+           "\\[DIAG_LOG\\] after$"
+    REJECT "\\[DIAG_LOG\\] never reached"
+    ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/ui_handler_error.sqf)
+
 # --parse-only must not exit 0 on a parse error
 add_cli_test(parse_only.parse_error EXIT nonzero
     ARGS ${RUN} --parse-only -i ${CLI_SCRIPTS}/parse_error.sqf)

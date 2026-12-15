@@ -118,6 +118,21 @@ class ui_test_Dialog
     };
 };
 
+// onLoad fails half way; the control's own onLoad must still run.
+class ui_test_FailingDialog
+{
+    idd = 7102;
+    onLoad = "(uiNamespace getVariable 'ui_test_failing') pushBack 'display start'; [1, 2] select 5; (uiNamespace getVariable 'ui_test_failing') pushBack 'display end'";
+    class controls
+    {
+        class Text: ui_test_RscText
+        {
+            idc = 701;
+            onLoad = "(uiNamespace getVariable 'ui_test_failing') pushBack 'control'";
+        };
+    };
+};
+
 class ui_test_Child
 {
     idd = 7101;

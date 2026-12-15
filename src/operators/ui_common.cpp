@@ -3,6 +3,7 @@
 
 #include "../opcodes/push.h"
 #include "../runtime/context.h"
+#include "../runtime/diagnostics/d_stacktrace.h"
 #include "../runtime/d_array.h"
 #include "../runtime/d_boolean.h"
 #include "../runtime/d_scalar.h"
@@ -766,6 +767,33 @@ namespace sqf::operators::ui
             }
         };
 
+        // Error boundary of one handler. Arma runs every UI event handler on
+        // its own: a script error in one is reported and ends that handler,
+        // while the other handlers and the script that fired the event carry
+        // on. The runtime pushed the stacktrace of the failure; it is logged
+        // like the one of a script that dies, then the handler ends.
+        class handler_error_behavior : public frame::behavior
+        {
+        public:
+            result enact(::sqf::runtime::runtime& runtime, frame& frame) override
+            {
+                // An uncaught throw: throw reports it as an error, which then
+                // ends the handler through this behavior.
+                if (!runtime.__runtime_error()) { return result::fail; }
+                auto val = runtime.context_active().pop_value();
+                if (val.has_value() && val->is<::sqf::runtime::t_stacktrace>())
+                {
+                    auto stacktrace = val->data<::sqf::types::d_stacktrace>()->value();
+                    // Holds the error messages, which are logged already.
+                    stacktrace.value = {};
+                    auto location = stacktrace.frames.empty() ? frame.diag_info_from_position() : stacktrace.frames.front().diag_info_from_position();
+                    runtime.__logmsg(err::Stacktrace(location, stacktrace));
+                }
+                runtime.context_active().clear_values();
+                return result::seek_end;
+            }
+        };
+
         // Bottom frame of a batch: keeps the command result (pushed by its
         // only instruction) and releases what had to outlive the handlers.
         class keep_result_behavior : public frame::behavior
@@ -864,7 +892,7 @@ namespace sqf::operators::ui
         context.push_frame(carrier);
         for (auto it = m_frames.rbegin(); it != m_frames.rend(); ++it)
         {
-            frame handler(m_runtime.default_value_scope(), it->code, std::make_shared<discard_result_behavior>());
+            frame handler(m_runtime.default_value_scope(), it->code, std::make_shared<discard_result_behavior>(), std::make_shared<handler_error_behavior>());
             handler.bubble_variable(false);
             for (auto& variable : it->variables) { handler[variable.first] = variable.second; }
             context.push_frame(handler);

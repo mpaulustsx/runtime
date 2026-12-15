@@ -1390,13 +1390,38 @@ namespace
         }
         return date;
     }
+    // floor(v) as an integer, kept within +-limit (and 0 for NaN) so
+    // absurd script values cannot overflow the conversion.
+    int64_t whole_of(double v, double limit)
+    {
+        if (std::isnan(v)) { return 0; }
+        return static_cast<int64_t>(std::floor(std::clamp(v, -limit, limit)));
+    }
+    int64_t floor_div(int64_t a, int64_t b)
+    {
+        auto q = a / b;
+        return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
+    }
+    // Days from January 1st of year 0 to January 1st of the given year
+    // (negative before year 0), with the leap year rule of is_leap_year.
+    int64_t days_before_year(int64_t year)
+    {
+        auto ceil_div = [](int64_t a, int64_t b) { return -floor_div(-a, b); };
+        return 365 * year + ceil_div(year, 4) - ceil_div(year, 100) + ceil_div(year, 400);
+    }
     double date_to_number(const std::array<double, 5>& date)
     {
-        auto year = static_cast<int64_t>(std::floor(date[0]));
-        auto month = std::clamp<int64_t>(static_cast<int64_t>(std::floor(date[1])), 1, 12);
-        auto day = std::clamp<int64_t>(static_cast<int64_t>(std::floor(date[2])), 1, days_in_month(year, month));
-        int64_t day_of_year = day - 1;
-        for (int64_t m = 1; m < month; m++) { day_of_year += days_in_month(year, m); }
+        // Out of range months and days carry over like hours and minutes
+        // do: month 13 is January of the next year, January 32nd is
+        // February 1st, day 0 is the last day of the previous month.
+        constexpr double limit = 1e7;
+        auto year = whole_of(date[0], limit);
+        auto month = whole_of(date[1], limit) - 1;
+        auto month_year = year + floor_div(month, 12);
+        month -= floor_div(month, 12) * 12;
+        auto day_of_year = days_before_year(month_year) - days_before_year(year);
+        for (int64_t m = 1; m <= month; m++) { day_of_year += days_in_month(month_year, m); }
+        day_of_year += whole_of(date[2], limit) - 1;
         return (day_of_year + date[3] / 24.0 + date[4] / 1440.0) / 365.0;
     }
     std::array<float, 5> number_to_date(double year_in, double number)
@@ -1467,11 +1492,18 @@ namespace
     value setdate_array(runtime& runtime, value::cref right)
     {
         // No mission calendar advances the date here, so it only changes
-        // through setDate. Out of range hours/minutes/days carry over like
-        // numberToDate does (e.g. 25:00 is 01:00 on the next day).
+        // through setDate. Out of range months/days/hours/minutes carry
+        // over (e.g. 25:00 is 01:00 on the next day).
         auto date = date_of(runtime, right);
         if (!date) { return {}; }
-        runtime.storage<world_storage>().date = number_to_date((*date)[0], date_to_number(*date));
+        auto result = number_to_date((*date)[0], date_to_number(*date));
+        // Arma's calendar has February 29th in a leap year but no December
+        // 31st: setDate [1980,12,31,12,0] gives [1981,1,1,12,0].
+        if (is_leap_year(static_cast<int64_t>(result[0])) && result[1] == 12 && result[2] == 31)
+        {
+            result = { result[0] + 1, 1, 1, result[3], result[4] };
+        }
+        runtime.storage<world_storage>().date = result;
         return {};
     }
 
@@ -1869,7 +1901,7 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     // Dates
     runtime.register_sqfop(nular("date", "Returns the mission date [year, month, day, hour, minute]. No mission calendar advances it in this headless engine: it starts at [2024, 1, 1, 12, 0] and only changes through setDate.", date_));
     runtime.register_sqfop(nular("dayTime", "Returns the time of day of the mission date in hours (hour + minute / 60).", daytime_));
-    runtime.register_sqfop(unary("setDate", t_array(), "Sets the mission date [year, month, day, hour, minute]. Out of range values carry over (e.g. hour 25 is 01:00 the next day).", setdate_array));
+    runtime.register_sqfop(unary("setDate", t_array(), "Sets the mission date [year, month, day, hour, minute]. Out of range values carry over (e.g. hour 25 is 01:00 the next day, month 13 is January of the next year). As in Arma, a leap year has no December 31st: it becomes January 1st of the next year.", setdate_array));
     runtime.register_sqfop(unary("dateToNumber", t_array(), "Converts a date [year, month, day, hour, minute] to (day of year + time of day) / 365: 0 at January 1st 00:00, 1 at the end of a normal year, 1.00274 at the end of a leap year.", datetonumber_array));
     runtime.register_sqfop(unary("numberToDate", t_array(), "Converts [year, number] back to a date [year, month, day, hour, minute] (rounded to the minute), the inverse of dateToNumber. Numbers outside the year carry over into the next/previous years.", numbertodate_array));
 

@@ -12,6 +12,35 @@
         setDate [2035, 12, 31, 23, 90];
         date
     }], [2036, 1, 1, 0, 30]],
+    ["assertEqual", ["setDate carries out of range months and days", {
+        private _r = [];
+        { setDate _x; _r pushBack date } forEach [
+            [2035, 1, 32, 12, 0],
+            [2035, 2, 30, 12, 0],
+            [2024, 13, 1, 12, 0],
+            [2035, 3, 0, 12, 0],
+            [2035, 0, 15, 12, 0],
+            [2035, 25, 1, 12, 0]
+        ];
+        _r
+    }], [[2035, 2, 1, 12, 0], [2035, 3, 2, 12, 0], [2025, 1, 1, 12, 0], [2035, 2, 28, 12, 0], [2034, 12, 15, 12, 0], [2037, 1, 1, 12, 0]]],
+    ["assertEqual", ["setDate has no December 31st in a leap year", {
+        private _r = [];
+        { setDate _x; _r pushBack date } forEach [
+            [1980, 12, 31, 12, 0],
+            [1980, 12, 30, 12, 0],
+            [1980, 2, 29, 12, 0],
+            [1981, 12, 31, 12, 0]
+        ];
+        _r
+    }], [[1981, 1, 1, 12, 0], [1980, 12, 30, 12, 0], [1980, 2, 29, 12, 0], [1981, 12, 31, 12, 0]]],
+    ["assertEqual", ["dateToNumber carries out of range months and days", {
+        [
+            round ((dateToNumber [2035, 1, 32, 0, 0]) * 365),
+            round ((dateToNumber [2035, 13, 1, 0, 0]) * 365),
+            round ((dateToNumber [2035, 0, 1, 0, 0]) * 365)
+        ]
+    }], [31, 365, -31]],
     ["assertEqual", ["dateToNumber of known dates", {
         [
             round ((dateToNumber [2035, 7, 6, 12, 0]) * 1000000),

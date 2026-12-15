@@ -290,6 +290,27 @@ inv_trooper = [
         clearWeaponCargoGlobal _c;
         [loadAbs _c, load _c, _c canAdd ["test_mag", 3], _c canAdd ["test_mag", 4]] isEqualTo [20, 0.4, true, false]
     }],
+    // someAmmo: a carried magazine counts only for a weapon that takes it
+    ["assertEqual", {
+        private _u = call inv_fnc_newUnit;
+        _u addVest "test_carrier";
+        _u addWeapon "test_glasses";
+        _u addWeapon "test_sidearm";
+        _u addMagazine "test_belt";
+        private _a = someAmmo _u;
+        _u addMagazine "test_gl_round";
+        private _b = someAmmo _u;
+        _u addWeapon "test_rifle";
+        [_a, _b, someAmmo _u]
+    }, [false, false, true]],
+    // someAmmo: turret magazines of a config vehicle
+    ["assertTrue", {
+        if (!inv_objects_have_config) exitWith { true };
+        private _v = "test_tank" createVehicle [0, 0, 0];
+        private _a = someAmmo _v;
+        _v setVehicleAmmo 0;
+        [_a, someAmmo _v] isEqualTo [true, false]
+    }],
     // vehicle turrets from config
     ["assertTrue", {
         if (!inv_objects_have_config) exitWith { true };

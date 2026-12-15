@@ -21,6 +21,7 @@
 
 
 #include <cmath>
+#include <filesystem>
 
 
 
@@ -2208,20 +2209,49 @@ namespace
         auto is_server = runtime.storage<sqfvm_storage>().is_server();
         return is_server;
     }
+    // Keeps the error level of the file system's logger off while it is
+    // alive: a lookup that finds nothing reports that as an error of its
+    // own, which is right for #include but not for commands where a missing
+    // file is an ordinary answer.
+    class quiet_lookup
+    {
+        Logger* m_logger = nullptr;
+        bool m_enabled = false;
+    public:
+        explicit quiet_lookup(sqf::runtime::fileio& fileio)
+        {
+            if (auto can_log = dynamic_cast<CanLog*>(&fileio))
+            {
+                m_logger = &can_log->get_logger();
+                m_enabled = m_logger->isEnabled(loglevel::error);
+                m_logger->setEnabled(loglevel::error, false);
+            }
+        }
+        ~quiet_lookup() { if (m_logger) { m_logger->setEnabled(loglevel::error, m_enabled); } }
+        quiet_lookup(const quiet_lookup&) = delete;
+        quiet_lookup& operator=(const quiet_lookup&) = delete;
+    };
+    // loadFile: the raw content (no preprocessing) of a file, resolved like
+    // preprocessFile and #include resolve it - mission root relative,
+    // through the virtual (-v) mappings and PBO prefixes, case-insensitively.
+    // A missing file (or a directory) is a warning and "".
     value loadfile_string(runtime& runtime, value::cref right)
     {
         auto& fileio = runtime.fileio();
-        auto pathinfo = fileio.get_info(right.data<d_string, std::string_view>(), {});
-        if (pathinfo.has_value())
+        auto path = right.data<d_string, std::string>();
+        std::optional<sqf::runtime::fileio::pathinfo> pathinfo;
+        {
+            quiet_lookup quiet(fileio);
+            pathinfo = fileio.get_info(path, {});
+        }
+        std::error_code ec;
+        if (pathinfo.has_value() && std::filesystem::is_regular_file(pathinfo->physical, ec))
         {
             return fileio.read_file(*pathinfo);
         }
-        else
-        {
-            runtime.__logmsg(err::FileNotFound(runtime.context_active().current_frame().diag_info_from_position(), right.data<d_string, std::string>()));
-            runtime.__logmsg(err::ReturningEmptyString(runtime.context_active().current_frame().diag_info_from_position()));
-            return "";
-        }
+        runtime.__logmsg(err::FileNotFound(runtime.context_active().current_frame().diag_info_from_position(), path));
+        runtime.__logmsg(err::ReturningEmptyString(runtime.context_active().current_frame().diag_info_from_position()));
+        return "";
     }
     value preprocessfile_string(runtime& runtime, value::cref right)
     {
@@ -2566,7 +2596,7 @@ void sqf::operators::ops_generic(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(nular("isMultiplayer", "Always false here: this is a single local session, not a networked one.", ismultiplayer_));
     runtime.register_sqfop(nular("hasInterface", "Always false here: nothing is rendering a player display.", hasinterface_));
     runtime.register_sqfop(nular("clientOwner", "Always 0 here, matching the reference's own value outside multiplayer: there is no second machine for a network client ID to distinguish this one from.", clientowner_));
-    runtime.register_sqfop(unary("loadFile", t_string(), "", loadfile_string));
+    runtime.register_sqfop(unary("loadFile", t_string(), "Returns the content of the file as it is, without preprocessing. The path resolves like preprocessFile's: from the mission root, through the virtual (-v) mappings and PBO prefixes, case-insensitively. A missing file (or a directory) returns \"\" with a warning.", loadfile_string));
     runtime.register_sqfop(unary("preprocessFileLineNumbers", t_string(), "Reads and processes the content of the specified file. Preprocessor is C-like, supports comments using // or /* and */ and PreProcessor Commands.", preprocessfile_string));
     runtime.register_sqfop(unary("preprocessFile", t_string(), "Reads and processes the content of the specified file. Preprocessor is C-like, supports comments using // or /* and */ and PreProcessor Commands.", preprocessfile_string));
     runtime.register_sqfop(unary("scopeName", t_string(), "Defines name of current scope. Name is visible in debugger, and name is also used as reference in some commands like breakOut and breakTo. Scope name should be defined only once per scope. Trying to set a different name on the scope that has already defined scope name will result in error.", scopename_string));

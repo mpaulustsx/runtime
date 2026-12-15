@@ -116,6 +116,16 @@ add_cli_test(break.outside_loop EXIT 0
            "\\[DIAG_LOG\\] after break in a function$"
     ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/break_outside_loop.sqf)
 
+# loadFile through a virtual mapping; a missing file or a directory is a
+# warning and "", no [ERR] (and no crash)
+add_cli_test(loadfile.mapped EXIT 0
+    STDOUT "\\[DIAG_LOG\\] mapped: #define LOADFILE_MAPPED 1\\|LOADFILE_MAPPED$"
+           "\\[DIAG_LOG\\] any case: true$"
+           "\\[DIAG_LOG\\] missing: '' directory: ''$"
+    REJECT "\\[ERR\\]"
+    ARGS ${RUN} --fail-on-error -v "${CLI_SCRIPTS}/loadfile_data|/x/vm_loadfile"
+         -i ${CLI_SCRIPTS}/loadfile_mapped.sqf)
+
 # The artillery tests with classname checks on, so the battery takes its
 # loadout and turret maxElev from CfgVehicles (run.inventory_artillery_config
 # covers the same file without them)

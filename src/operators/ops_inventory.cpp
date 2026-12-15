@@ -575,6 +575,9 @@ namespace
         bool unit = false;
         // The pylons come from config: their number is fixed.
         bool config_pylons = false;
+        // The state of a container object (uniformContainer & co): its
+        // cargo is the container's, the container entry owns the object.
+        bool container_handle = false;
 
         std::array<container_t*, 3> worn() { return { &uniform, &vest, &backpack }; }
         std::array<weapon_t*, 4> weapons() { return { &primary, &secondary, &handgun, &binocular }; }
@@ -932,9 +935,27 @@ namespace
         rt.storage<object::object_storage>().erase(obj);
         auto state = std::make_shared<inv_state>();
         state->cargo = c.cargo;
+        state->container_handle = true;
         rt.storage<inventory_storage>().insert(obj, state);
         c.obj = obj;
         return obj;
+    }
+    // Deletes the container objects of a cargo (and of the containers in
+    // it): c.obj is their only strong reference, so their handles turn
+    // null.
+    void drop_container_objects(inventory_storage& storage, cargo_t& cargo);
+    void drop_container_object(inventory_storage& storage, container_t& c)
+    {
+        if (c.obj)
+        {
+            storage.states.erase(c.obj->netid());
+            c.obj.reset();
+        }
+        if (c.cargo) { drop_container_objects(storage, *c.cargo); }
+    }
+    void drop_container_objects(inventory_storage& storage, cargo_t& cargo)
+    {
+        for (auto& ct : cargo.containers) { drop_container_object(storage, ct); }
     }
 #pragma endregion
 
@@ -3049,6 +3070,21 @@ namespace
         return {};
     }
 #pragma endregion
+}
+
+void sqf::operators::inventory::object_deleted(::sqf::runtime::runtime& runtime, const sqf::types::object& obj)
+{
+    auto& storage = runtime.storage<inventory_storage>();
+    auto it = storage.states.find(obj.netid());
+    if (it == storage.states.end()) { return; }
+    auto state = it->second.state;
+    // A container object stands for a container its owner still has.
+    if (state->container_handle) { return; }
+    // In Arma the unit's uniform, vest and backpack (and the containers in
+    // a crate's cargo) are deleted with it.
+    storage.states.erase(it);
+    for (auto* ct : state->worn()) { drop_container_object(storage, *ct); }
+    if (state->cargo) { drop_container_objects(storage, *state->cargo); }
 }
 
 void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)

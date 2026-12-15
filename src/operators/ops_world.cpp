@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <chrono>
 
 namespace err = logmessage::runtime;
 using namespace sqf::runtime;
@@ -1744,6 +1745,133 @@ namespace
         return right;
     }
 
+    // = = = = = = = = = = = = = = = = Weather = = = = = = = = = = = = = = = =
+    //
+    // No weather is simulated in this headless engine. Overcast, rain, fog
+    // (with its decay and base altitude) and the rainbow are plain values
+    // that the set commands move linearly from where they are to the target
+    // over the transition time, measured on the clock time reads (seconds
+    // since the VM started). A transition time of 0 applies the change at
+    // once, forceWeatherChange completes every pending change, and a new
+    // change of a value starts from wherever the previous one has got to.
+    // The getters read the interpolated value, the forecast getters the
+    // target. The engine never picks random forecasts of its own, so
+    // nothing changes unless a script asks for it. The start values are
+    // those of a new Eden mission: overcast 0.3, no rain, no fog, no rainbow.
+
+    double weather_clock(runtime& runtime)
+    {
+        auto elapsed = std::chrono::system_clock::now() - runtime.runtime_timestamp();
+        return std::chrono::duration<double>(elapsed).count();
+    }
+    struct weather_value
+    {
+        float from;
+        float to;
+        double start = 0;
+        double duration = 0;
+        explicit weather_value(float initial = 0) : from(initial), to(initial) {}
+
+        float at(double now) const
+        {
+            if (duration <= 0 || now >= start + duration) { return to; }
+            auto progress = std::max(0.0, (now - start) / duration);
+            return static_cast<float>(from + (to - from) * progress);
+        }
+        void change(double now, float target, double time)
+        {
+            from = at(now);
+            to = target;
+            start = now;
+            duration = std::isfinite(time) ? std::max(0.0, time) : 0.0;
+        }
+        void finish()
+        {
+            from = to;
+            duration = 0;
+        }
+    };
+    class weather_storage : public sqf::runtime::runtime::datastorage
+    {
+    public:
+        weather_value overcast{ 0.3f };
+        weather_value rain;
+        weather_value fog;
+        weather_value fog_decay;
+        weather_value fog_base;
+        weather_value rainbow;
+        // When the weather change setFog started ends (nextWeatherChange).
+        double next_change = 0;
+        std::array<weather_value*, 6> all() { return { &overcast, &rain, &fog, &fog_decay, &fog_base, &rainbow }; }
+        virtual ~weather_storage() override {}
+    };
+    weather_storage& weather(runtime& runtime) { return runtime.storage<weather_storage>(); }
+    float clamp_to(float value, float min, float max)
+    {
+        if (!std::isfinite(value)) { return min; }
+        return std::clamp(value, min, max);
+    }
+
+    value overcast_(runtime& runtime) { return weather(runtime).overcast.at(weather_clock(runtime)); }
+    value overcastforecast_(runtime& runtime) { return weather(runtime).overcast.to; }
+    value rain_(runtime& runtime) { return weather(runtime).rain.at(weather_clock(runtime)); }
+    value fog_(runtime& runtime) { return weather(runtime).fog.at(weather_clock(runtime)); }
+    value fogforecast_(runtime& runtime) { return weather(runtime).fog.to; }
+    value fogparams_(runtime& runtime)
+    {
+        auto& w = weather(runtime);
+        auto now = weather_clock(runtime);
+        return std::vector<value>{ w.fog.at(now), w.fog_decay.at(now), w.fog_base.at(now) };
+    }
+    value rainbow_(runtime& runtime) { return weather(runtime).rainbow.at(weather_clock(runtime)); }
+    value nextweatherchange_(runtime& runtime)
+    {
+        return static_cast<float>(std::max(0.0, weather(runtime).next_change - weather_clock(runtime)));
+    }
+    value forceweatherchange_(runtime& runtime)
+    {
+        auto& w = weather(runtime);
+        for (auto* v : w.all()) { v->finish(); }
+        w.next_change = 0;
+        return {};
+    }
+    value setovercast_scalar_scalar(runtime& runtime, value::cref left, value::cref right)
+    {
+        weather(runtime).overcast.change(weather_clock(runtime), clamp_to(right.data<d_scalar, float>(), 0, 1), left.data<d_scalar, float>());
+        return {};
+    }
+    value setrain_scalar_scalar(runtime& runtime, value::cref left, value::cref right)
+    {
+        weather(runtime).rain.change(weather_clock(runtime), clamp_to(right.data<d_scalar, float>(), 0, 1), left.data<d_scalar, float>());
+        return {};
+    }
+    value setrainbow_scalar_scalar(runtime& runtime, value::cref left, value::cref right)
+    {
+        weather(runtime).rainbow.change(weather_clock(runtime), clamp_to(right.data<d_scalar, float>(), 0, 1), left.data<d_scalar, float>());
+        return {};
+    }
+    void set_fog(runtime& runtime, float time, float fog, std::optional<float> decay, std::optional<float> base)
+    {
+        auto& w = weather(runtime);
+        auto now = weather_clock(runtime);
+        w.fog.change(now, clamp_to(fog, 0, 1), time);
+        if (decay) { w.fog_decay.change(now, clamp_to(*decay, -1, 1), time); }
+        if (base) { w.fog_base.change(now, clamp_to(*base, -5000, 5000), time); }
+        w.next_change = now + w.fog.duration;
+    }
+    value setfog_scalar_scalar(runtime& runtime, value::cref left, value::cref right)
+    {
+        set_fog(runtime, left.data<d_scalar, float>(), right.data<d_scalar, float>(), {}, {});
+        return {};
+    }
+    value setfog_scalar_array(runtime& runtime, value::cref left, value::cref right)
+    {
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(runtime, t_scalar(), 3)) { return {}; }
+        set_fog(runtime, left.data<d_scalar, float>(), arr->at(0).data<d_scalar, float>(), arr->at(1).data<d_scalar, float>(), arr->at(2).data<d_scalar, float>());
+        return {};
+    }
+
     // = = = = = = = = = = = = = = = = World / config = = = = = = = = = = = = = = = =
 
     value worldname_(runtime& runtime)
@@ -1914,6 +2042,22 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("compileFinal", t_string(), "Compiles the expression like compile. Final (read-only) variables are not modeled in this VM, so the result can still be overwritten.", compilefinal_string));
     runtime.register_sqfop(unary("compileFinal", t_code(), "Returns the code. Final (read-only) variables are not modeled in this VM.", compilefinal_any));
     runtime.register_sqfop(unary("compileFinal", t_hashmap(), "Returns the hashmap. Read-only hashmaps are not modeled in this VM.", compilefinal_any));
+
+    // Weather
+    runtime.register_sqfop(nular("overcast", "Returns the current overcast (0..1). No weather is simulated: it starts at 0.3 (a new Eden mission) and only changes through setOvercast, moving linearly to the target over the transition time on the clock time reads.", overcast_));
+    runtime.register_sqfop(nular("overcastForecast", "Returns the overcast that setOvercast is moving to (the current overcast once no change is pending). The engine never picks random forecasts here.", overcastforecast_));
+    runtime.register_sqfop(nular("rain", "Returns the current rain density (0..1). It starts at 0 and only changes through setRain, moving linearly to the target over the transition time. Rain is not tied to overcast here.", rain_));
+    runtime.register_sqfop(nular("fog", "Returns the current fog density (0..1). It starts at 0 and only changes through setFog, moving linearly to the target over the transition time.", fog_));
+    runtime.register_sqfop(nular("fogForecast", "Returns the fog density that setFog is moving to (the current fog once no change is pending). The engine never picks random forecasts here.", fogforecast_));
+    runtime.register_sqfop(nular("fogParams", "Returns the current fog as [fogValue, fogDecay, fogBase], as set by setFog (all 0 at the start).", fogparams_));
+    runtime.register_sqfop(nular("rainbow", "Returns the current rainbow intensity (0..1). It starts at 0 and only changes through setRainbow.", rainbow_));
+    runtime.register_sqfop(nular("nextWeatherChange", "Returns the seconds left until the weather change setFog started is done (setOvercast does not set it, as in Arma), 0 when none is pending. The engine never schedules random weather changes here.", nextweatherchange_));
+    runtime.register_sqfop(nular("forceWeatherChange", "Completes every pending overcast, rain, fog and rainbow change at once.", forceweatherchange_));
+    runtime.register_sqfop(binary(4, "setOvercast", t_scalar(), t_scalar(), "time setOvercast overcast: moves the overcast (clamped to 0..1) linearly to the value over the given seconds on the clock time reads; 0 changes it at once. A new change starts from the current value.", setovercast_scalar_scalar));
+    runtime.register_sqfop(binary(4, "setRain", t_scalar(), t_scalar(), "time setRain rain: moves the rain density (clamped to 0..1) linearly to the value over the given seconds on the clock time reads; 0 changes it at once. Rain is not tied to overcast here.", setrain_scalar_scalar));
+    runtime.register_sqfop(binary(4, "setFog", t_scalar(), t_scalar(), "time setFog fog: moves the fog density (clamped to 0..1) linearly to the value over the given seconds on the clock time reads; 0 changes it at once. Sets nextWeatherChange to the transition time.", setfog_scalar_scalar));
+    runtime.register_sqfop(binary(4, "setFog", t_scalar(), t_array(), "time setFog [fogValue, fogDecay, fogBase]: like the number form, also moving the decay (-1..1) and the base altitude (-5000..5000 m), read back by fogParams.", setfog_scalar_array));
+    runtime.register_sqfop(binary(4, "setRainbow", t_scalar(), t_scalar(), "time setRainbow rainbow: moves the rainbow intensity (clamped to 0..1) linearly to the value over the given seconds; 0 changes it at once.", setrainbow_scalar_scalar));
 
     // World and config
     runtime.register_sqfop(nular("worldName", "Returns the name of the world. The flat headless world stands in for Altis (see worldSize).", worldname_));

@@ -13,12 +13,18 @@ std::string sqf::runtime::diagnostics::stacktrace::to_string() const
     }
     for (auto& frame : frames)
     {
+        // Frames that have not started yet (eg. queued event handlers below
+        // the one that failed) or have no instructions at all have no
+        // current instruction: diag_info_from_position handles every state.
+        auto info = frame.diag_info_from_position();
+        auto globals = frame.globals_value_scope();
+        std::string_view globals_name = globals ? globals->scope_name() : std::string_view{};
         sstream <<
             "<" << std::setw(3) << ++i << " of " << frames.size() << "> " <<
-            LogLocationInfo((*frame.current())->diag_info()).format() <<
-            "[" << (frame.globals_value_scope()->scope_name().empty() ? "SCOPENAME-NA" : frame.globals_value_scope()->scope_name()) << "] " <<
+            LogLocationInfo(info).format() <<
+            "[" << (globals_name.empty() ? "SCOPENAME-NA" : globals_name) << "] " <<
             "[" << (frame.scope_name().empty() ? "SCOPENAME-EMPTY" : frame.scope_name()) << "]" << std::endl <<
-            (*frame.current())->diag_info().code_segment << std::endl;
+            info.code_segment << std::endl;
     }
     return sstream.str();
 }

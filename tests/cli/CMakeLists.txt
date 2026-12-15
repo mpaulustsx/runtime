@@ -50,6 +50,32 @@ add_cli_test(fail_on_error.uncaught_throw EXIT 1
 add_cli_test(fail_on_error.clean EXIT 0
     ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/clean.sqf)
 
+# A fatal error prints a stack trace of every frame, also of frames that have
+# not started yet or have no instructions, instead of crashing the VM
+add_cli_test(stacktrace.unstarted_frames EXIT 0
+    STDOUT "\\[FAT\\] .*Stacktrace:< +1 of 4> .*stacktrace_unstarted_frames\\.sqf"
+           "< +3 of 4> .*stacktrace_unstarted_frames\\.sqf"
+           "< +4 of 4> .*stacktrace_unstarted_frames\\.sqf"
+    REJECT "\\[DIAG_LOG\\] never reached"
+    ARGS ${RUN} -i ${CLI_SCRIPTS}/stacktrace_unstarted_frames.sqf)
+
+# An error in a UI event handler is logged with its stack trace and ends only
+# the handler; it still counts for --fail-on-error
+add_cli_test(ui.handler_error EXIT 1
+    STDOUT "\\[ERR\\] .*ui_handler_error\\.sqf.*exceeds the available range"
+           "\\[FAT\\] .*Stacktrace:< +1 of [0-9]+> .*ui_handler_error\\.sqf"
+           "\\[DIAG_LOG\\] after$"
+    REJECT "\\[DIAG_LOG\\] never reached"
+    ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/ui_handler_error.sqf)
+
+# A malformed or over-long hex constant in a UI config number expression
+# leaves the property at its default instead of aborting the VM
+add_cli_test(ui.config_hex EXIT 0
+    STDOUT "\\[DIAG_LOG\\] \\[empty,\\[0,26,31,0\\]\\]$"
+           "\\[DIAG_LOG\\] \\[long,true\\]$"
+           "\\[DIAG_LOG\\] after$"
+    ARGS ${RUN} --fail-on-error --input-config ${CLI_SCRIPTS}/ui_config_hex.cpp -i ${CLI_SCRIPTS}/ui_config_hex.sqf)
+
 # --parse-only must not exit 0 on a parse error
 add_cli_test(parse_only.parse_error EXIT nonzero
     ARGS ${RUN} --parse-only -i ${CLI_SCRIPTS}/parse_error.sqf)

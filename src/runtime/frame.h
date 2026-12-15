@@ -191,15 +191,25 @@ namespace sqf::runtime
             return result::ok;
         }
 
+        /// <summary>
+        /// Location of the current instruction. Safe for every frame state:
+        /// a frame that has not started yet (position_invalid) reports its
+        /// first instruction, a finished one its last, and a frame without
+        /// instructions an empty diag_info.
+        /// </summary>
         sqf::runtime::diagnostics::diag_info diag_info_from_position() const
         {
-            if (m_position == position_invalid)
+            if (m_instruction_set.empty())
+            {
+                return {};
+            }
+            else if (m_position == position_invalid)
             {
                 return (*m_instruction_set.begin())->diag_info();
             }
-            else if (m_position == m_instruction_set.size())
+            else if (m_position >= m_instruction_set.size())
             {
-                return m_instruction_set.size() == 0 ? sqf::runtime::diagnostics::diag_info{} : (*m_instruction_set.rbegin())->diag_info();
+                return (*m_instruction_set.rbegin())->diag_info();
             }
             else
             {

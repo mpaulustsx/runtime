@@ -8,6 +8,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -74,7 +75,9 @@ namespace sqf
             std::vector<std::shared_ptr<ui_control>> children;
 
             std::string text;
-            std::string structured_text;
+            // Set by ctrlSetStructuredText, dropped by ctrlSetText: whichever
+            // ran last is what the text metrics measure.
+            std::optional<std::string> structured_text;
             std::string tooltip;
             std::string font;
             std::string action;
@@ -138,6 +141,9 @@ namespace sqf
             bool dialog = false;
             bool builtin = false;
             bool title = false;
+            // Set once closeDisplay/closeDialog/... closed it: its Unload
+            // handlers are queued, so closing it again does nothing.
+            bool closing = false;
             std::vector<std::shared_ptr<ui_control>> controls;
             std::weak_ptr<ui_control> focus;
         };

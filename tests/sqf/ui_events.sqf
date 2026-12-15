@@ -110,5 +110,62 @@
         triggerEvent__ ["control", _new, "MouseEnter", [_new]];
         ctrlDelete _new;
         missionNamespace getVariable "ui_test_events"
-    }], []]
+    }], []],
+
+    ["assertEqual", ["an error in a handler ends only that handler", {
+        private _c = (findDisplay 46) ctrlCreate ["RscButton", 4006];
+        missionNamespace setVariable ["ui_test_events", []];
+        _c ctrlAddEventHandler ["ButtonClick", { (missionNamespace getVariable "ui_test_events") pushBack "older handler" }];
+        _c ctrlAddEventHandler ["ButtonClick", {
+            (missionNamespace getVariable "ui_test_events") pushBack "failing handler";
+            private _value = [1, 2] select 5;
+            (missionNamespace getVariable "ui_test_events") pushBack "never reached";
+        }];
+        private _result = [1, ctrlActivate _c, 3];
+        (missionNamespace getVariable "ui_test_events") pushBack "caller";
+        ctrlDelete _c;
+        [count _result, _result select 0, _result select 2, missionNamespace getVariable "ui_test_events"]
+    }], [3, 1, 3, ["failing handler", "older handler", "caller"]]],
+
+    ["assertEqual", ["an error in a config onLoad does not stop createDialog", {
+        uiNamespace setVariable ["ui_test_failing", []];
+        private _created = createDialog "ui_test_FailingDialog";
+        private _result = [_created, !isNull findDisplay 7102, uiNamespace getVariable "ui_test_failing"];
+        closeDialog 0;
+        _result
+    }], [true, true, ["control", "display start"]]],
+
+    ["assertEqual", ["an error in an LBSelChanged handler does not stop lbSetCurSel", {
+        private _lb = (findDisplay 46) ctrlCreate ["RscListBox", 4007];
+        _lb lbAdd "a";
+        _lb lbAdd "b";
+        missionNamespace setVariable ["ui_test_events", []];
+        _lb ctrlAddEventHandler ["LBSelChanged", { (missionNamespace getVariable "ui_test_events") pushBack (_this select 1); private _value = "a" + 1; }];
+        _lb lbSetCurSel 1;
+        private _result = [lbCurSel _lb, missionNamespace getVariable "ui_test_events"];
+        ctrlDelete _lb;
+        _result
+    }], [1, [1]]],
+
+    ["assertEqual", ["an uncaught throw in a handler ends that handler, not the caller", {
+        private _c = (findDisplay 46) ctrlCreate ["RscButton", 4008];
+        missionNamespace setVariable ["ui_test_events", []];
+        _c ctrlAddEventHandler ["ButtonClick", { (missionNamespace getVariable "ui_test_events") pushBack "older handler" }];
+        _c ctrlAddEventHandler ["ButtonClick", { throw "boom"; (missionNamespace getVariable "ui_test_events") pushBack "never reached" }];
+        try { ctrlActivate _c; (missionNamespace getVariable "ui_test_events") pushBack "caller" } catch { (missionNamespace getVariable "ui_test_events") pushBack ["caught", _exception] };
+        ctrlDelete _c;
+        missionNamespace getVariable "ui_test_events"
+    }], ["older handler", "caller"]],
+
+    ["assertEqual", ["a handler can still catch its own throw", {
+        private _c = (findDisplay 46) ctrlCreate ["RscButton", 4009];
+        missionNamespace setVariable ["ui_test_events", []];
+        _c ctrlAddEventHandler ["ButtonClick", {
+            try { throw "inner" } catch { (missionNamespace getVariable "ui_test_events") pushBack _exception };
+            (missionNamespace getVariable "ui_test_events") pushBack "handler continues";
+        }];
+        ctrlActivate _c;
+        ctrlDelete _c;
+        missionNamespace getVariable "ui_test_events"
+    }], ["inner", "handler continues"]]
 ]

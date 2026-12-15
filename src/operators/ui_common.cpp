@@ -3,6 +3,7 @@
 
 #include "../opcodes/push.h"
 #include "../runtime/context.h"
+#include "../runtime/diagnostics/d_stacktrace.h"
 #include "../runtime/d_array.h"
 #include "../runtime/d_boolean.h"
 #include "../runtime/d_scalar.h"
@@ -453,9 +454,18 @@ namespace sqf::operators::ui
                 {
                     if (c == '0' && m_pos + 1 < m_text.size() && (m_text[m_pos + 1] == 'x' || m_text[m_pos + 1] == 'X'))
                     {
+                        // Accumulated as a double: "0x" without digits is
+                        // malformed, and a constant too long for an integer
+                        // must not throw (std::stoll did, killing the VM).
                         size_t end = m_pos + 2;
-                        while (end < m_text.size() && std::isxdigit(static_cast<unsigned char>(m_text[end]))) { ++end; }
-                        auto v = static_cast<double>(std::stoll(m_text.substr(m_pos + 2, end - m_pos - 2), nullptr, 16));
+                        double v = 0;
+                        while (end < m_text.size() && std::isxdigit(static_cast<unsigned char>(m_text[end])))
+                        {
+                            const char digit = static_cast<char>(std::tolower(static_cast<unsigned char>(m_text[end])));
+                            v = v * 16 + (digit <= '9' ? digit - '0' : digit - 'a' + 10);
+                            ++end;
+                        }
+                        if (end == m_pos + 2) { return fail(); }
                         m_pos = end;
                         return v;
                     }
@@ -730,6 +740,10 @@ namespace sqf::operators::ui
 
     void close_display(::sqf::runtime::runtime& runtime, const disp_ptr& display, int exit_code, event_batch& batch)
     {
+        // A display is closed once: its Unload handlers (which may close it
+        // again, or close its parent from a child) are queued already.
+        if (!display || display->closing) { return; }
+        display->closing = true;
         auto& store = storage(runtime);
         // Child displays go first (topmost first), like Arma closes them
         // together with their parent.
@@ -742,6 +756,16 @@ namespace sqf::operators::ui
 
         auto found = std::find(store.displays.begin(), store.displays.end(), display);
         if (found != store.displays.end()) { store.displays.erase(found); }
+        // A cutRsc/titleRsc resource is owned by its layer, which it leaves.
+        if (display->title)
+        {
+            auto layer = std::find_if(store.layers.begin(), store.layers.end(), [&](const auto& entry) { return entry.second == display; });
+            if (layer != store.layers.end())
+            {
+                store.layer_texts.erase(layer->first);
+                store.layers.erase(layer);
+            }
+        }
         batch.keep_alive(display);
         batch.display_event(display, "Unload", std::vector<value>{ wrap(display), static_cast<float>(exit_code) });
         std::vector<ctrl_ptr> controls;
@@ -763,6 +787,33 @@ namespace sqf::operators::ui
             {
                 runtime.context_active().clear_values();
                 return result::ok;
+            }
+        };
+
+        // Error boundary of one handler. Arma runs every UI event handler on
+        // its own: a script error in one is reported and ends that handler,
+        // while the other handlers and the script that fired the event carry
+        // on. The runtime pushed the stacktrace of the failure; it is logged
+        // like the one of a script that dies, then the handler ends.
+        class handler_error_behavior : public frame::behavior
+        {
+        public:
+            result enact(::sqf::runtime::runtime& runtime, frame& frame) override
+            {
+                // An uncaught throw: throw reports it as an error, which then
+                // ends the handler through this behavior.
+                if (!runtime.__runtime_error()) { return result::fail; }
+                auto val = runtime.context_active().pop_value();
+                if (val.has_value() && val->is<::sqf::runtime::t_stacktrace>())
+                {
+                    auto stacktrace = val->data<::sqf::types::d_stacktrace>()->value();
+                    // Holds the error messages, which are logged already.
+                    stacktrace.value = {};
+                    auto location = stacktrace.frames.empty() ? frame.diag_info_from_position() : stacktrace.frames.front().diag_info_from_position();
+                    runtime.__logmsg(err::Stacktrace(location, stacktrace));
+                }
+                runtime.context_active().clear_values();
+                return result::seek_end;
             }
         };
 
@@ -864,7 +915,7 @@ namespace sqf::operators::ui
         context.push_frame(carrier);
         for (auto it = m_frames.rbegin(); it != m_frames.rend(); ++it)
         {
-            frame handler(m_runtime.default_value_scope(), it->code, std::make_shared<discard_result_behavior>());
+            frame handler(m_runtime.default_value_scope(), it->code, std::make_shared<discard_result_behavior>(), std::make_shared<handler_error_behavior>());
             handler.bubble_variable(false);
             for (auto& variable : it->variables) { handler[variable.first] = variable.second; }
             context.push_frame(handler);

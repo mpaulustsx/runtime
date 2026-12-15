@@ -174,6 +174,7 @@ namespace
         std::optional<bool> trigger_dynamic_simulation;
         bool weapon_disassembly = true;
         std::vector<std::string> textures;
+        std::string flag_texture;       // setFlagTexture, read back by flagTexture
 
         // triggers
         trigger_data trigger;
@@ -222,9 +223,29 @@ namespace
         std::vector<std::weak_ptr<object>> vehicles;
     };
 
+    // setFriend/getFriend values [from][to]. The defaults are Arma's, as
+    // listed on the BIKI's Side Relations page (a new mission, independent
+    // friendly to west): 1 where the side is friendly, 0 where it is not.
+    using friendship_table = std::array<std::array<float, d_side::__MAX_SIDE>, d_side::__MAX_SIDE>;
+    friendship_table default_friendship()
+    {
+        using S = d_side::side;
+        friendship_table t{};
+        auto friends = [&t](S from, std::initializer_list<S> to) { for (auto s : to) { t[from][s] = 1; } };
+        friends(S::East, { S::East, S::Civilian });
+        friends(S::West, { S::West, S::Guerilla, S::Civilian });
+        friends(S::Guerilla, { S::West, S::Guerilla, S::Civilian });
+        friends(S::Civilian, { S::West, S::Guerilla, S::Civilian });
+        friends(S::Logic, { S::East, S::West, S::Guerilla, S::Civilian });
+        // Everybody is friendly to sideFriendly.
+        for (auto& row : t) { row[S::Friendly] = 1; }
+        return t;
+    }
+
     struct session_state
     {
         float time_multiplier = 1;
+        friendship_table friendship = default_friendship();
         bool dynamic_simulation_system = false;
         std::vector<std::pair<std::string, float>> dynamic_simulation_distances = {
             { "GROUP", 500 }, { "VEHICLE", 350 }, { "EMPTYVEHICLE", 250 }, { "PROP", 50 }
@@ -242,6 +263,17 @@ namespace
         std::unordered_map<size_t, object_state> objects;
         std::unordered_map<size_t, group_state> groups;
         session_state session;
+        // netId: one counter for objects and groups, so no two of them ever
+        // share an id; an id is handed out on the first netId call.
+        struct net_entity
+        {
+            bool is_group;
+            size_t netid;
+        };
+        std::unordered_map<size_t, size_t> object_net_ids;
+        std::unordered_map<size_t, size_t> group_net_ids;
+        std::unordered_map<size_t, net_entity> net_entities;
+        size_t next_net_id = 1;
         virtual ~units_storage() override {}
     };
 
@@ -1517,7 +1549,8 @@ namespace
     {
         auto a = side_enum_of(rt, self);
         auto b = side_enum_of(rt, other);
-        return !d_side::is_friendly_to(a, b);
+        // As in Arma: a getFriend value below 0.6 is hostile.
+        return session(rt).friendship[a][b] < 0.6f;
     }
     value targets_object_array(runtime& rt, value::cref left, value::cref right)
     {
@@ -3443,12 +3476,123 @@ namespace
 
 namespace
 {
+    // ======================================================= side relations
+
+    value getfriend_side_side(runtime& rt, value::cref left, value::cref right)
+    {
+        return session(rt).friendship[left.data<d_side>()->value()][right.data<d_side>()->value()];
+    }
+    value setfriend_side_array(runtime& rt, value::cref left, value::cref right)
+    {
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(rt, std::array<type, 2>{ t_side(), t_scalar() })) { return {}; }
+        auto from = left.data<d_side>()->value();
+        auto to = arr->at(0).data<d_side>()->value();
+        session(rt).friendship[from][to] = clamp01(arr->at(1).data<d_scalar, float>());
+        return {};
+    }
+
+    // ================================================================ flags
+
+    value setflagtexture_object_string(runtime& rt, value::cref left, value::cref right)
+    {
+        auto obj = obj_of(left);
+        if (!obj) { warn_null(rt); return {}; }
+        state(rt, *obj).flag_texture = str_of(right);
+        return {};
+    }
+    value flagtexture_object(runtime& rt, value::cref right)
+    {
+        auto obj = obj_of(right);
+        if (!obj) { return ""s; }
+        auto it = store(rt).objects.find(obj->netid());
+        return it == store(rt).objects.end() ? ""s : it->second.flag_texture;
+    }
+
+    // =============================================================== net ids
+    //
+    // Arma's ids read "<creator>:<id>". Everything here is created by the one
+    // machine running the VM, the server (2, see owner); netId keeps the
+    // creator whatever setOwner does later, as in Arma. objNull and grpNull
+    // are "0:0".
+
+    constexpr const char* net_id_creator = "2";
+    std::string net_id_string(size_t id) { return std::string(net_id_creator) + ":" + std::to_string(id); }
+    size_t net_id_of(runtime& rt, bool is_group, size_t netid)
+    {
+        auto& st = store(rt);
+        auto& ids = is_group ? st.group_net_ids : st.object_net_ids;
+        auto it = ids.find(netid);
+        if (it != ids.end()) { return it->second; }
+        auto id = st.next_net_id++;
+        ids[netid] = id;
+        st.net_entities[id] = { is_group, netid };
+        return id;
+    }
+    value netid_object(runtime& rt, value::cref right)
+    {
+        auto obj = obj_of(right);
+        if (!obj) { return "0:0"s; }
+        return net_id_string(net_id_of(rt, false, obj->netid()));
+    }
+    value netid_group(runtime& rt, value::cref right)
+    {
+        auto grp = grp_of(right);
+        if (!grp) { return "0:0"s; }
+        return net_id_string(net_id_of(rt, true, grp->netid()));
+    }
+    // The entity a netId string names, if it is one of ours.
+    std::optional<units_storage::net_entity> net_entity_of(runtime& rt, const std::string& str)
+    {
+        auto colon = str.find(':');
+        if (colon == std::string::npos || str.substr(0, colon) != net_id_creator) { return std::nullopt; }
+        auto digits = str.substr(colon + 1);
+        if (digits.empty() || digits.size() > 18 || !std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }))
+        {
+            return std::nullopt;
+        }
+        auto& entities = store(rt).net_entities;
+        auto it = entities.find(static_cast<size_t>(std::stoull(digits)));
+        if (it == entities.end()) { return std::nullopt; }
+        return it->second;
+    }
+    value objectfromnetid_string(runtime& rt, value::cref right)
+    {
+        auto entity = net_entity_of(rt, str_of(right));
+        if (entity && !entity->is_group)
+        {
+            for (auto& o : rt.storage<object::object_storage>()) { if (o->netid() == entity->netid) { return obj_value(o); } }
+        }
+        return obj_value({});
+    }
+    value groupfromnetid_string(runtime& rt, value::cref right)
+    {
+        auto entity = net_entity_of(rt, str_of(right));
+        if (entity && entity->is_group)
+        {
+            for (auto& g : rt.storage<group::group_storage>()) { if (g->netid() == entity->netid) { return grp_value(g); } }
+        }
+        return grp_value({});
+    }
+}
+
+namespace
+{
     // ============================================================ deletion
     //
     // object::destroy and group::destroy call these while the object/group
     // is still alive. Its state is erased here: netids are never reused, so
     // it could never be read again and would only pile up across spawn and
     // despawn cycles.
+
+    // A deleted object's or group's netId names nothing any more.
+    void forget_net_id(runtime& rt, std::unordered_map<size_t, size_t>& ids, size_t netid)
+    {
+        auto it = ids.find(netid);
+        if (it == ids.end()) { return; }
+        store(rt).net_entities.erase(it->second);
+        ids.erase(it);
+    }
 
     void on_object_destroyed(runtime& rt, object& obj)
     {
@@ -3468,11 +3612,13 @@ namespace
         // and a deleteGroupWhenEmpty group goes when this was its last unit.
         leave_group(rt, self);
         store(rt).objects.erase(obj.netid());
+        forget_net_id(rt, store(rt).object_net_ids, obj.netid());
     }
 
     void on_group_destroyed(runtime& rt, group& grp)
     {
         store(rt).groups.erase(grp.netid());
+        forget_net_id(rt, store(rt).group_net_ids, grp.netid());
     }
 }
 
@@ -3489,6 +3635,10 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("leader", t_object(), "Returns the leader of the unit's group: the unit setLeader/selectLeader chose while it is still a member, otherwise the first member. objNull if there is none.", leader_object));
     runtime.register_sqfop(unary("leader", t_group(), "Returns the group leader: the unit setLeader/selectLeader chose while it is still a member, otherwise the first member. objNull for an empty group.", leader_group));
     runtime.register_sqfop(unary("local", t_object(), "Checks if the object is local. Always true in this single-process VM (false for objNull).", local_object));
+    runtime.register_sqfop(unary("netId", t_object(), "Returns the object's unique network id \"2:<n>\" (2: created by this machine, the server). Objects and groups share one counter, an id is handed out on the first call and never reused; objNull is \"0:0\".", netid_object));
+    runtime.register_sqfop(unary("netId", t_group(), "Returns the group's unique network id \"2:<n>\" (2: created by this machine, the server). Objects and groups share one counter, an id is handed out on the first call and never reused; grpNull is \"0:0\".", netid_group));
+    runtime.register_sqfop(unary("objectFromNetId", t_string(), "Returns the object a netId string names, objNull for \"0:0\", unknown ids, groups' ids and deleted objects.", objectfromnetid_string));
+    runtime.register_sqfop(unary("groupFromNetId", t_string(), "Returns the group a netId string names, grpNull for \"0:0\", unknown ids, objects' ids and deleted groups.", groupfromnetid_string));
     runtime.register_sqfop(unary("local", t_group(), "Checks if the group is local. Always true in this single-process VM (false for grpNull).", local_group));
     runtime.register_sqfop(unary("name", t_object(), "Returns the name of a unit (setName, otherwise a deterministic \"Unit <netId>\"; the player defaults to profileName). Vehicles return their effective commander's name, \"Error: No unit\" when empty.", name_object));
     runtime.register_sqfop(binary(4, "setName", t_object(), t_string(), "Sets the name of a unit.", setname_object_string));
@@ -3508,6 +3658,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     runtime.register_sqfop(nular("allGroups", "Returns all groups, in creation order.", allgroups_));
     runtime.register_sqfop(unary("groups", t_side(), "Returns all groups of the given side.", groups_side));
     runtime.register_sqfop(unary("units", t_side(), "Returns all living, non-agent units of the given side.", units_side));
+    runtime.register_sqfop(binary(4, "getFriend", t_side(), t_side(), "side1 getFriend side2: how friendly side1 is to side2 (0..1, below 0.6 is hostile). Starts at Arma's defaults (independent friendly to west) and changes through setFriend; targets [true] reads it to tell enemies.", getfriend_side_side));
+    runtime.register_sqfop(binary(4, "setFriend", t_side(), t_array(), "side1 setFriend [side2, value]: sets how friendly side1 is to side2 (clamped to 0..1, below 0.6 is hostile). Only this direction changes.", setfriend_side_array));
     runtime.register_sqfop(nular("allPlayers", "Returns all players: the VM's player object while it is alive.", allplayers_));
     runtime.register_sqfop(nular("playableUnits", "Returns the playable units: the VM's player object while it is alive.", allplayers_));
     runtime.register_sqfop(nular("switchableUnits", "Returns the units the player can switch to: the VM's player object while it is alive.", allplayers_));
@@ -3740,6 +3892,8 @@ void sqf::operators::ops_units(sqf::runtime::runtime& runtime)
     // ---------------------------------------------------- other object state
     runtime.register_sqfop(binary(4, "setObjectTexture", t_object(), t_array(), "Sets a texture, [index, texture]; read back by getObjectTextures. Nothing is rendered.", setobjecttexture_object_array));
     runtime.register_sqfop(binary(4, "setObjectTextureGlobal", t_object(), t_array(), "Sets a texture, [index, texture]; read back by getObjectTextures. Same as setObjectTexture: there is no network.", setobjecttexture_object_array));
+    runtime.register_sqfop(binary(4, "setFlagTexture", t_object(), t_string(), "Sets the texture of a flag, read back by flagTexture. Without config any object takes one; nothing is rendered.", setflagtexture_object_string));
+    runtime.register_sqfop(unary("flagTexture", t_object(), "Returns the flag texture set with setFlagTexture, \"\" until then (no config defaults are read) and for objNull.", flagtexture_object));
     runtime.register_sqfop(unary("getObjectTextures", t_object(), "Returns the textures set with setObjectTexture(Global). No model textures are loaded, so unset ones are \"\" and an untouched object has none.", getobjecttextures_object));
     runtime.register_sqfop(unary("getMass", t_object(), "Returns the mass set by setMass. No PhysX geometry is loaded: defaults to 1000 for vehicles, 80 for units.", getmass_object));
     runtime.register_sqfop(binary(4, "setMass", t_object(), t_scalar(), "Sets the object's mass; read back by getMass.", setmass_object_scalar));

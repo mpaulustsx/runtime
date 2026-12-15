@@ -1093,6 +1093,85 @@ namespace
     {
         return near_query(runtime, left, right, true);
     }
+    // findEmptyPosition. No models are loaded, so every object takes the
+    // footprint of its boundingBox approximation: the circle around its
+    // box (half the 2D diagonal). A position is empty when the wanted area
+    // (areaRadius, or the vehicleType's own footprint if that is bigger)
+    // overlaps no such footprint. Moving objects, crew and game logics are
+    // ignored, as are objects outside the world. Candidates are tried on
+    // rings around the center, nearest first and clockwise from north,
+    // out to maxDistance (so the area found lies within areaRadius +
+    // maxDistance); the ring spacing is 1 m, coarser past 50 m so a search
+    // never tries more than ~8000 places.
+    float footprint_radius(bool is_vehicle)
+    {
+        auto box = approximate_box(is_vehicle);
+        return std::hypot(box.second.x - box.first.x, box.second.y - box.first.y) / 2.0f;
+    }
+    bool inside_world(vec3 p)
+    {
+        constexpr float world_size = 15360.0f; // worldSize (ops_object.cpp)
+        return p.x >= 0.0f && p.y >= 0.0f && p.x <= world_size && p.y <= world_size;
+    }
+    value findemptyposition_array_array(runtime& runtime, value::cref left, value::cref right)
+    {
+        auto empty = []() { return value(std::make_shared<d_array>()); };
+        auto center = position_of(runtime, left);
+        if (!center) { return empty(); }
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(runtime, std::array<sqf::runtime::type, 3>{ t_scalar(), t_scalar(), t_string() }, 2)) { return empty(); }
+        auto area_radius = std::max(0.0f, arr->at(0).data<d_scalar, float>());
+        auto max_distance = std::max(0.0f, arr->at(1).data<d_scalar, float>());
+        if (!std::isfinite(area_radius) || !std::isfinite(max_distance)) { return empty(); }
+        if (!inside_world(*center)) { return to_value(*center); }
+        center->z = 0.0f;
+
+        auto wanted = area_radius;
+        auto type = arr->size() > 2 ? arr->at(2).data<d_string, std::string>() : std::string();
+        if (!type.empty())
+        {
+            // A class missing from the config is vehicle-sized, as
+            // createVehicle makes it.
+            auto cfgvehicles = runtime.confighost().root() / "CfgVehicles";
+            auto conf = cfgvehicles.empty() ? cfgvehicles : cfgvehicles / type;
+            auto man = !conf.empty() && (config_kind_of(runtime, conf, "CAManBase") || config_kind_of(runtime, conf, "Man"));
+            wanted = std::max(wanted, footprint_radius(!man));
+        }
+
+        struct obstacle { float x; float y; float reach; };
+        std::vector<obstacle> obstacles;
+        auto vehicle_reach = footprint_radius(true);
+        for (auto& obj : all_objects(runtime))
+        {
+            if (is_crew(*obj) || vlen(obj->velocity()) > 0.0f || object_kind_of(runtime, *obj, "Logic")) { continue; }
+            auto pos = obj->position();
+            if (!inside_world(pos)) { continue; }
+            auto reach = wanted + footprint_radius(obj->is_vehicle());
+            if (std::hypot(pos.x - center->x, pos.y - center->y) > max_distance + wanted + vehicle_reach) { continue; }
+            obstacles.push_back({ pos.x, pos.y, reach });
+        }
+        auto is_empty = [&](float x, float y) {
+            return std::none_of(obstacles.begin(), obstacles.end(), [&](const obstacle& o) { return std::hypot(o.x - x, o.y - y) < o.reach; });
+        };
+
+        auto step = std::max(1.0f, max_distance / 50.0f);
+        std::vector<float> rings;
+        for (float d = 0.0f; d <= max_distance + 0.001f; d += step) { rings.push_back(d); }
+        if (rings.back() < max_distance - 0.001f) { rings.push_back(max_distance); }
+        for (auto d : rings)
+        {
+            auto count = d <= 0.0f ? 1 : std::max(1, static_cast<int>(std::ceil(2.0f * pi * d / step)));
+            for (int i = 0; i < count; ++i)
+            {
+                auto angle = 2.0f * pi * static_cast<float>(i) / static_cast<float>(count);
+                auto x = center->x + d * std::sin(angle);
+                auto y = center->y + d * std::cos(angle);
+                if (!inside_world({ x, y, 0.0f }) || !is_empty(x, y)) { continue; }
+                return to_value(vec3{ clean(x), clean(y), 0.0f });
+            }
+        }
+        return empty();
+    }
     value entities_impl(runtime& runtime, const std::vector<std::string>& include, const std::vector<std::string>& exclude, bool include_crew, bool exclude_dead)
     {
         std::vector<std::shared_ptr<object>> objects;
@@ -2039,6 +2118,7 @@ void sqf::operators::ops_world(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "nearEntities", t_array(), t_scalar(), "Returns the alive entities within the radius (2D) of the position, nearest first.", nearentities_any_any));
     runtime.register_sqfop(binary(4, "nearEntities", t_object(), t_array(), "Returns the alive entities of the type(s) within the radius (2D) of the object, [type or [types], radius], nearest first.", nearentities_any_any));
     runtime.register_sqfop(binary(4, "nearEntities", t_array(), t_array(), "Returns the alive entities of the type(s) within the radius (2D) of the position, [type or [types], radius], nearest first.", nearentities_any_any));
+    runtime.register_sqfop(binary(4, "findEmptyPosition", t_array(), t_array(), "center findEmptyPosition [areaRadius, maxDistance, vehicleType]: the nearest position within maxDistance of the center whose circle of areaRadius (or the vehicleType's footprint, if bigger) overlaps no object, as Position3D, or [] if there is none. No models are loaded: every object takes the footprint of its boundingBox approximation, a class missing from the config is vehicle-sized, and moving objects, crew and logics are ignored. Candidates lie on rings 1 m apart (coarser past 50 m), clockwise from north. Outside the world it returns the center.", findemptyposition_array_array));
     runtime.register_sqfop(unary("entities", t_string(), "Returns all entities of the type (isKindOf, \"\" for all), dead ones included, crew excluded.", entities_string));
     runtime.register_sqfop(unary("entities", t_array(), "Returns all entities matching [includeTypes, excludeTypes, includeCrew, excludeDead].", entities_array));
     runtime.register_sqfop(nular("vehicles", "Returns all vehicles (every object that is not a man).", vehicles_));

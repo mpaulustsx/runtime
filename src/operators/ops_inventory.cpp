@@ -734,8 +734,9 @@ namespace
         if (index >= muzzles.size() || iequals(muzzles[index], "this")) { return weapon; }
         return muzzles[index];
     }
-    // Lowercased magazines (magazines[] + magazineWell[]) of a muzzle.
-    std::vector<std::string> muzzle_magazines(runtime& rt, const std::string& weapon, size_t index)
+    // Magazines (magazines[] + magazineWell[]) of a muzzle, spelled as the
+    // config spells them, duplicates included.
+    std::vector<std::string> muzzle_magazine_classes(runtime& rt, const std::string& weapon, size_t index)
     {
         std::vector<std::string> out;
         auto w = cfg_class(rt, "CfgWeapons", weapon);
@@ -743,7 +744,7 @@ namespace
         auto muzzles = weapon_muzzles(rt, weapon);
         if (index >= muzzles.size()) { return out; }
         auto m = iequals(muzzles[index], "this") ? w : cfg_child(rt, w, muzzles[index]);
-        for (auto& s : cfg_strings(rt, m, "magazines")) { out.push_back(lower(s)); }
+        for (auto& s : cfg_strings(rt, m, "magazines")) { out.push_back(s); }
         for (auto& well : cfg_strings(rt, m, "magazineWell"))
         {
             auto wcfg = cfg_class(rt, "CfgMagazineWells", well);
@@ -757,11 +758,18 @@ namespace
                 {
                     for (auto& e : *arr)
                     {
-                        if (auto s = e.data_try<d_string>()) { out.push_back(lower(s->value())); }
+                        if (auto s = e.data_try<d_string>()) { out.push_back(s->value()); }
                     }
                 }
             }
         }
+        return out;
+    }
+    // Lowercased magazines (magazines[] + magazineWell[]) of a muzzle.
+    std::vector<std::string> muzzle_magazines(runtime& rt, const std::string& weapon, size_t index)
+    {
+        auto out = muzzle_magazine_classes(rt, weapon, index);
+        for (auto& s : out) { s = lower(s); }
         return out;
     }
 #pragma endregion
@@ -2499,6 +2507,61 @@ namespace
     }
 #pragma endregion
 
+#pragma region compatible magazines
+    void push_unique(std::vector<std::string>& out, const std::string& cls)
+    {
+        if (std::none_of(out.begin(), out.end(), [&](const std::string& s) { return iequals(s, cls); })) { out.push_back(cls); }
+    }
+    // compatibleMagazines weapon: magazines[] and the CfgMagazineWells
+    // entries of magazineWell[] of every muzzle, in that order and without
+    // duplicates. compatibleMagazines ammo (Arma 2.22): every CfgMagazines
+    // class firing it, none for submunition or missile ammo. Config only.
+    value compatiblemagazines_string(runtime& rt, value::cref right)
+    {
+        auto cls = str_of(right);
+        std::vector<std::string> out;
+        if (!cfg_class(rt, "CfgWeapons", cls).empty())
+        {
+            auto muzzles = weapon_muzzles(rt, cls);
+            for (size_t i = 0; i < muzzles.size(); i++)
+            {
+                for (auto& m : muzzle_magazine_classes(rt, cls, i)) { push_unique(out, m); }
+            }
+            return strings_value(out);
+        }
+        auto ammo = cfg_class(rt, "CfgAmmo", cls);
+        if (ammo.empty()) { return strings_value(out); }
+        auto simulation = cfg_text(rt, ammo, "simulation");
+        if (iequals(simulation, "shotSubmunitions") || iequals(simulation, "shotMissile")) { return strings_value(out); }
+        for (auto& mag : cfg_subclasses(rt, cfg_child(rt, rt.confighost().root(), "CfgMagazines")))
+        {
+            if (iequals(cfg_text(rt, mag, "ammo"), cls)) { push_unique(out, mag->name); }
+        }
+        return strings_value(out);
+    }
+    // compatibleMagazines [weapon, muzzle]: one muzzle; "this" (or the
+    // weapon's own name) is the primary one.
+    value compatiblemagazines_array(runtime& rt, value::cref right)
+    {
+        auto arr = right.data<d_array>();
+        if (!arr->check_type(rt, std::array<type, 2>{ t_string(), t_string() })) { return array_value({}); }
+        auto weapon = str_of(arr->at(0));
+        auto muzzle = str_of(arr->at(1));
+        auto muzzles = weapon_muzzles(rt, weapon);
+        std::vector<std::string> out;
+        for (size_t i = 0; i < muzzles.size(); i++)
+        {
+            bool primary = iequals(muzzles[i], "this");
+            if (iequals(muzzles[i], muzzle) || (primary && (iequals(muzzle, "this") || iequals(muzzle, weapon))))
+            {
+                for (auto& m : muzzle_magazine_classes(rt, weapon, i)) { push_unique(out, m); }
+                break;
+            }
+        }
+        return strings_value(out);
+    }
+#pragma endregion
+
 #pragma region unit setters
     value addweapon_object_string(runtime& rt, value::cref left, value::cref right)
     {
@@ -3345,6 +3408,10 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "getCompatiblePylonMagazines", t_object(), t_string(), "Returns the CfgMagazines classes whose hardpoints match the named pylon's (config only).", getcompatiblepylonmagazines_object_any));
     runtime.register_sqfop(binary(4, "getCompatiblePylonMagazines", t_string(), t_scalar(), "Returns the CfgMagazines classes whose hardpoints match the given pylon of the CfgVehicles class (config only).", getcompatiblepylonmagazines_string_any));
     runtime.register_sqfop(binary(4, "getCompatiblePylonMagazines", t_string(), t_string(), "Returns the CfgMagazines classes whose hardpoints match the named pylon of the CfgVehicles class (config only).", getcompatiblepylonmagazines_string_any));
+
+    // Compatible magazines
+    runtime.register_sqfop(unary("compatibleMagazines", t_string(), "Returns every magazine the weapon loads, in any muzzle: each muzzle's magazines[] and the CfgMagazineWells entries of its magazineWell[], without duplicates. Given a CfgAmmo class instead, every CfgMagazines class firing that ammo (none for submunition or missile ammo). Config only: [] for classes the loaded config does not have.", compatiblemagazines_string));
+    runtime.register_sqfop(unary("compatibleMagazines", t_array(), "compatibleMagazines [weapon, muzzle]: the magazines of one muzzle (\"this\" or the weapon's own name for the primary one), see the STRING variant; [] for an unknown muzzle.", compatiblemagazines_array));
 
     // Loadouts
     runtime.register_sqfop(unary("getUnitLoadout", t_object(), "Returns the unit's loadout in Arma's layout: [primary, secondary, handgun, [uniform, content], [vest, content], [backpack, content], headgear, goggles, binocular, [map, gps, radio, compass, watch, NVG]] with weapons as [weapon, muzzle, pointer, optic, [magazine, ammo], [magazine2, ammo], bipod] and content entries [item, count], [container, isBackpack] (one per stored uniform/vest/backpack), [magazine, count, ammo] or [[weapon...], count].", getunitloadout_object));

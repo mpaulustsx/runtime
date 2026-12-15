@@ -731,6 +731,10 @@ namespace sqf::operators::ui
 
     void close_display(::sqf::runtime::runtime& runtime, const disp_ptr& display, int exit_code, event_batch& batch)
     {
+        // A display is closed once: its Unload handlers (which may close it
+        // again, or close its parent from a child) are queued already.
+        if (!display || display->closing) { return; }
+        display->closing = true;
         auto& store = storage(runtime);
         // Child displays go first (topmost first), like Arma closes them
         // together with their parent.

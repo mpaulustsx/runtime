@@ -179,5 +179,35 @@
         ];
         closeDialog 0;
         _result
-    }], [true, false, true, false, true, 0]]
+    }], [true, false, true, false, true, 0]],
+
+    ["assertEqual", ["an Unload handler closing its own display does not unload it again", {
+        createDialog "ui_test_Dialog";
+        private _d = findDisplay 7100;
+        missionNamespace setVariable ["ui_test_unloads", []];
+        _d displayAddEventHandler ["Unload", {
+            params ["_display", "_exitCode"];
+            private _seen = missionNamespace getVariable "ui_test_unloads";
+            _seen pushBack ["display", _exitCode];
+            // Bounded, so a VM that unloads again still terminates.
+            if (count _seen < 20) then { _display closeDisplay 0; };
+        }];
+        (_d displayCtrl 102) ctrlAddEventHandler ["Unload", { (missionNamespace getVariable "ui_test_unloads") pushBack ["control", _this select 1] }];
+        closeDialog 2;
+        [missionNamespace getVariable "ui_test_unloads", isNull _d, uiNamespace getVariable "ui_test_dialog_unload" select 0]
+    }], [[["display", 2], ["control", 2]], true, 2]],
+
+    ["assertEqual", ["a child closing its closing parent does not unload the parent again", {
+        createDialog "ui_test_Dialog";
+        private _parent = findDisplay 7100;
+        private _child = _parent createDisplay "ui_test_Child";
+        missionNamespace setVariable ["ui_test_unloads", []];
+        _parent displayAddEventHandler ["Unload", { (missionNamespace getVariable "ui_test_unloads") pushBack ["parent", _this select 1] }];
+        _child displayAddEventHandler ["Unload", {
+            (missionNamespace getVariable "ui_test_unloads") pushBack ["child", _this select 1];
+            (displayParent (_this select 0)) closeDisplay 7;
+        }];
+        _parent closeDisplay 3;
+        [missionNamespace getVariable "ui_test_unloads", isNull _parent, isNull _child]
+    }], [[["child", 3], ["parent", 3]], true, true]]
 ]

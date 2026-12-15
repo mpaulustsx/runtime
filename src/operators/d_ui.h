@@ -138,6 +138,9 @@ namespace sqf
             bool dialog = false;
             bool builtin = false;
             bool title = false;
+            // Set once closeDisplay/closeDialog/... closed it: its Unload
+            // handlers are queued, so closing it again does nothing.
+            bool closing = false;
             std::vector<std::shared_ptr<ui_control>> controls;
             std::weak_ptr<ui_control> focus;
         };

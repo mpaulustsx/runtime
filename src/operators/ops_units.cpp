@@ -581,18 +581,25 @@ namespace
 {
     // ======================================================= groups & units
 
-    value group_object(runtime& rt, value::cref right)
+    /// <summary>
+    /// The group a command given to an object acts on, as group returns it:
+    /// a unit's own group, for a vehicle the group of its effective commander.
+    /// </summary>
+    std::shared_ptr<group> group_of_any(runtime& rt, const std::shared_ptr<object>& obj)
     {
-        auto obj = obj_of(right);
-        if (!obj) { return grp_value({}); }
+        if (!obj) { return {}; }
         if (obj->is_vehicle())
         {
-            // A vehicle's group is the group of its effective commander.
             auto cmdr = effective_commander(rt, *obj);
-            if (cmdr && cmdr != obj) { return grp_value(group_of(*cmdr)); }
-            return grp_value({});
+            if (cmdr && cmdr != obj) { return group_of(*cmdr); }
+            return {};
         }
-        return grp_value(group_of(*obj));
+        return group_of(*obj);
+    }
+
+    value group_object(runtime& rt, value::cref right)
+    {
+        return grp_value(group_of_any(rt, obj_of(right)));
     }
 
     value leader_group(runtime& rt, value::cref right)
@@ -939,8 +946,10 @@ namespace
     }
 
     // Behaviour: a group value plus an optional per-unit override. Setting it
-    // on a group also resets the overrides of its current members, setting it
-    // on a unit only changes that unit.
+    // on a group also resets the overrides of its current members. Setting it
+    // on a unit sets it on every unit of that unit's group, but not on the
+    // group itself (BIKI: "the entire group will be affected"); only a
+    // groupless unit changes alone.
     value setbehaviour_group(runtime& rt, value::cref left, value::cref right)
     {
         auto grp = grp_of(left);
@@ -957,6 +966,11 @@ namespace
         if (!obj) { warn_null(rt); return {}; }
         auto mode = to_upper(str_of(right));
         if (!valid_mode(rt, "setBehaviour", mode, behaviours)) { return {}; }
+        if (auto grp = group_of_any(rt, obj))
+        {
+            for (auto& it : *grp) { if (!it->is_null()) { state(rt, *it->value()).behaviour = mode; } }
+            return {};
+        }
         state(rt, *obj).behaviour = mode;
         return {};
     }

@@ -261,6 +261,7 @@ namespace
         std::string text;
         if (!get_string(right, text)) { runtime.__logmsg(err::TypeMissmatch(diag(runtime), t_string(), right.type())); return {}; }
         control->text = text;
+        control->structured_text.reset();
         return {};
     }
     value ctrlsetstructuredtext_control_text(runtime& runtime, value::cref left, value::cref right)
@@ -407,9 +408,9 @@ namespace
     std::vector<std::string> text_lines(const ctrl_ptr& control)
     {
         std::string content;
-        if (!control->structured_text.empty())
+        if (control->structured_text.has_value())
         {
-            const auto& source = control->structured_text;
+            const auto& source = *control->structured_text;
             for (size_t i = 0; i < source.size(); ++i)
             {
                 if (source[i] == '<')

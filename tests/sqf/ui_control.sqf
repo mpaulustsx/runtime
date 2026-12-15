@@ -91,6 +91,21 @@
         _result
     }], ["", 0, true]],
 
+    ["assertEqual", ["text metrics measure the last of ctrlSetText and ctrlSetStructuredText", {
+        private _c = (findDisplay 46) ctrlCreate ["RscStructuredText", 1244];
+        _c ctrlSetFontHeight 0.04;
+        _c ctrlSetPosition [0, 0, 1, 1];
+        _c ctrlCommit 0;
+        _c ctrlSetStructuredText parseText "line1<br/>line2<br/>line3<br/>line4";
+        private _structured = ctrlTextHeight _c;
+        _c ctrlSetText "one line";
+        private _plain = [ctrlText _c, ctrlTextHeight _c];
+        _c ctrlSetStructuredText parseText "";
+        private _emptyStructured = ctrlTextHeight _c;
+        ctrlDelete _c;
+        [_structured toFixed 2, _plain select 0, (_plain select 1) toFixed 2, _emptyStructured]
+    }], ["0.16", "one line", "0.04", 0]],
+
     ["assertEqual", ["tooltips", {
         private _c = (findDisplay 46) ctrlCreate ["ui_test_RscText", 1238];
         _c ctrlSetTooltip "tip";

@@ -747,6 +747,16 @@ namespace sqf::operators::ui
 
         auto found = std::find(store.displays.begin(), store.displays.end(), display);
         if (found != store.displays.end()) { store.displays.erase(found); }
+        // A cutRsc/titleRsc resource is owned by its layer, which it leaves.
+        if (display->title)
+        {
+            auto layer = std::find_if(store.layers.begin(), store.layers.end(), [&](const auto& entry) { return entry.second == display; });
+            if (layer != store.layers.end())
+            {
+                store.layer_texts.erase(layer->first);
+                store.layers.erase(layer);
+            }
+        }
         batch.keep_alive(display);
         batch.display_event(display, "Unload", std::vector<value>{ wrap(display), static_cast<float>(exit_code) });
         std::vector<ctrl_ptr> controls;

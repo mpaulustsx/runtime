@@ -147,6 +147,19 @@
         [_faded, _replaced]
     }], [true, true]],
 
+    ["assertEqual", ["closeDisplay removes a title resource from its layer, unloading it once", {
+        uiNamespace setVariable ["ui_test_hint", nil];
+        uiNamespace setVariable ["ui_test_hint_unloaded", nil];
+        6 cutRsc ["ui_test_Hint", "PLAIN"];
+        private _d = uiNamespace getVariable ["ui_test_hint", displayNull];
+        private _shown = isNull _d;
+        _d closeDisplay 1;
+        private _closed = [isNull _d, uiNamespace getVariable ["ui_test_hint_unloaded", false]];
+        uiNamespace setVariable ["ui_test_hint_unloaded", false];
+        6 cutFadeOut 0;
+        [_shown, _closed, uiNamespace getVariable ["ui_test_hint_unloaded", false]]
+    }], [false, [true, true], false]],
+
     ["assertEqual", ["unknown title resources are ignored", {
         private _count = count allDisplays;
         cutRsc ["ui_test_NoSuchTitle", "PLAIN"];

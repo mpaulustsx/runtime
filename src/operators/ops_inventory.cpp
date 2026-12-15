@@ -2091,10 +2091,38 @@ namespace
         }
         return {};
     }
+    // The assignedItems: the linked items and the binocular (a weapon),
+    // with all_items also headgear and goggles.
+    void remove_assigned_items(inv_state& st, bool all_items, bool binocular)
+    {
+        for (auto& l : st.linked) { l.clear(); }
+        if (binocular && !st.binocular.empty())
+        {
+            if (iequals(st.selected_weapon, st.binocular.cls))
+            {
+                st.selected_weapon.clear();
+                st.selected_muzzle.clear();
+                st.selected_mode.clear();
+            }
+            st.binocular = weapon_t{};
+        }
+        if (all_items)
+        {
+            st.headgear.clear();
+            st.goggles.clear();
+        }
+    }
     value removeallassigneditems_object(runtime& rt, value::cref right)
     {
         auto obj = obj_of(right);
-        if (obj) { for (auto& l : state_of(rt, obj).linked) { l.clear(); } }
+        if (obj) { remove_assigned_items(state_of(rt, obj), false, true); }
+        return {};
+    }
+    value removeallassigneditems_array(runtime& rt, value::cref right)
+    {
+        auto arr = arr_of(right);
+        auto obj = obj_of(elem(arr, 0));
+        if (obj) { remove_assigned_items(state_of(rt, obj), bool_of(elem(arr, 1), false), bool_of(elem(arr, 2), true)); }
         return {};
     }
     value removeallcontainers_object(runtime& rt, value::cref right)
@@ -3230,7 +3258,8 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "assignItem", t_object(), t_string(), "Moves the item from the unit's uniform, vest or backpack into its linked slot.", assignitem_object_string));
     runtime.register_sqfop(binary(4, "unassignItem", t_object(), t_string(), "Moves the item from its linked slot into the unit's uniform, vest or backpack (it is lost when there is no room).", unassignitem_object_string));
     runtime.register_sqfop(unary("assignedItems", t_object(), "Returns the unit's linked items (map, compass, watch, radio, gps, NVG) followed by its binocular.", assigneditems_object));
-    runtime.register_sqfop(unary("removeAllAssignedItems", t_object(), "Removes all linked items (map, gps, radio, compass, watch, NVG) from the unit.", removeallassigneditems_object));
+    runtime.register_sqfop(unary("removeAllAssignedItems", t_object(), "Removes everything in assignedItems from the unit: the linked items (map, gps, radio, compass, watch, NVG) and the binocular with its magazine. Headgear and goggles stay.", removeallassigneditems_object));
+    runtime.register_sqfop(unary("removeAllAssignedItems", t_array(), "removeAllAssignedItems [unit, allItems, includeBinocs]: removes the linked items, with allItems (default false) also headgear and goggles, with includeBinocs (default true) also the binocular.", removeallassigneditems_array));
 
     // Load
     runtime.register_sqfop(unary("load", t_object(), "Returns the mass the unit carries as a fraction of CfgInventoryGlobalVariable >> maxSoldierLoad (1000 without config), or a container/vehicle's cargo mass as a fraction of its maximumLoad. Masses come from config only, so this is 0 without one.", load_object));

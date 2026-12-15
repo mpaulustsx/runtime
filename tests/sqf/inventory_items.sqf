@@ -121,6 +121,31 @@ inv_fnc_dressed = {
         removeAllAssignedItems _u;
         [_a, assignedItems _u]
     }, [["ItemCompass"], []]],
+    // removeAllAssignedItems works on assignedItems, which has the binocular (a weapon) too
+    ["assertEqual", {
+        private _u = call inv_fnc_newUnit;
+        _u addWeapon "Rangefinder";
+        _u addWeapon "arifle_MX_F";
+        _u linkItem "ItemMap";
+        _u addHeadgear "H_HelmetB";
+        _u selectWeapon "Rangefinder";
+        private _a = [assignedItems _u, currentWeapon _u];
+        removeAllAssignedItems _u;
+        [_a, assignedItems _u, binocular _u, (getUnitLoadout _u) select 8, currentWeapon _u, headgear _u]
+    }, [[["ItemMap", "Rangefinder"], "Rangefinder"], [], "", [], "arifle_MX_F", "H_HelmetB"]],
+    // [unit, allItems, includeBinocs]
+    ["assertEqual", {
+        private _u = call inv_fnc_newUnit;
+        _u addWeapon "Binocular";
+        _u linkItem "ItemMap";
+        _u addHeadgear "H_HelmetB";
+        _u addGoggles "G_Combat";
+        removeAllAssignedItems [_u, false, false];
+        private _a = [assignedItems _u, headgear _u, goggles _u];
+        _u linkItem "ItemCompass";
+        removeAllAssignedItems [_u, true, true];
+        [_a, [assignedItems _u, headgear _u, goggles _u]]
+    }, [[["Binocular"], "H_HelmetB", "G_Combat"], [[], "", ""]]],
     // assignItem/unassignItem move items between inventory and slot
     ["assertEqual", {
         private _u = call inv_fnc_dressed;

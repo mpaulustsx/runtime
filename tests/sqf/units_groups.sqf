@@ -78,6 +78,27 @@
         _g deleteGroupWhenEmpty true; isGroupDeletedWhenEmpty _g
     }]],
     ["assertFalse", ["groups are not deleted when empty by default", { isGroupDeletedWhenEmpty createGroup west }]],
+
+    // ---- deleting units and groups
+    ["assertTrue",  ["deleteGroup destroys an empty group", {
+        private _g2 = createGroup west;
+        private _r = deleteGroup _g2;
+        isNil "_r" && { isNull _g2 } && { !(_g2 in allGroups) } && { !(_g2 in groups west) }
+    }]],
+    ["assertTrue",  ["deleteGroup keeps a group that still has units", {
+        private _g2 = createGroup west;
+        private _o = _g2 createUnit ["B_Soldier_F", [0,0,0], [], 0, "NONE"];
+        deleteGroup _g2;
+        !isNull _g2 && { _g2 in allGroups } && { group _o isEqualTo _g2 }
+    }]],
+    ["assertTrue",  ["deleting units then their group empties allGroups of it", {
+        private _before = count allGroups;
+        private _g2 = createGroup east;
+        private _o = _g2 createUnit ["O_Soldier_F", [0,0,0], [], 0, "NONE"];
+        deleteVehicle _o;
+        deleteGroup _g2;
+        count allGroups == _before
+    }]],
     ["assertTrue",  ["createGroup [side] creates a group of that side", { side createGroup [east] isEqualTo east }]],
 
     // ---- local / name

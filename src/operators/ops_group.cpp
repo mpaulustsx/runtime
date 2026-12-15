@@ -82,7 +82,10 @@ namespace
         }
         else if (grp->value()->empty())
         {
-            return std::vector<value>(grp->value()->begin(), grp->value()->end());
+            // Destroyed for real (it used to stay listed by allGroups and
+            // isNull stayed false); deleteGroup returns Nothing.
+            grp->value()->destroy(runtime);
+            return {};
         }
         else
         {

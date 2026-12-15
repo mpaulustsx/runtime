@@ -12,7 +12,7 @@ set(CLI_FIXTURE ${CLI_TESTS_DIR}/compile_check)
 
 # add_cli_test(<name> EXIT <code>|nonzero [STDOUT <regex>...] [REJECT <regex>] [MEMORY_KB <kilobytes>] ARGS <sqfvm args...>)
 # Each STDOUT regex (at most three) must match a line of stdout, REJECT none.
-# MEMORY_KB runs sqfvm with its virtual memory limited (POSIX shell only).
+# MEMORY_KB runs sqfvm with its virtual memory limited (ulimit -v, Linux).
 function(add_cli_test name)
     cmake_parse_arguments(PARSE_ARGV 1 CLI "" "EXIT;REJECT;MEMORY_KB" "STDOUT;ARGS")
     if(DEFINED CLI_MEMORY_KB)
@@ -92,8 +92,9 @@ add_cli_test(break.outside_loop EXIT 0
 
 # Inventory side table: states of replaced containers must not pile up.
 # sqfvm itself runs in less than 50 MB; without the sweep this loop needs
-# about 390 MB and dies with std::bad_alloc under the limit.
-if(UNIX)
+# about 390 MB and dies with std::bad_alloc under the limit. Linux only:
+# other systems do not all support ulimit -v.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_cli_test(memory.replaced_container_states EXIT 0
         STDOUT "\\[DIAG_LOG\\] done$"
         MEMORY_KB 150000

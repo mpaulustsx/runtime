@@ -25,6 +25,7 @@
 #include "d_group.h"
 #include "d_side.h"
 #include "ops_units.h"
+#include "ops_inventory.h"
 
 
 #include <cstdlib>
@@ -165,7 +166,9 @@ namespace
             runtime.__logmsg(err::ExpectedNonNullValueWeak(runtime.context_active().current_frame().diag_info_from_position()));
             return {};
         }
-        veh->value()->destroy(runtime);
+        auto obj = veh->value();
+        obj->destroy(runtime);
+        sqf::operators::inventory::object_deleted(runtime, *obj);
         return {};
     }
     value position_object(runtime& runtime, value::cref right)

@@ -51,9 +51,18 @@ inv_fnc_crate = { "Box_NATO_Wps_F" createVehicle [0, 0, 0] };
         [magazinesAmmoCargo _c, weaponsItemsCargo _c, weaponCargo _c]
     }, [
         [["30Rnd_65x39_caseless_mag", 30], ["30Rnd_65x39_caseless_mag", 5], ["30Rnd_65x39_caseless_mag", 5]],
-        [["arifle_MX_GL_F", "muzzle_snds_H", "", "optic_Aco", ["30Rnd_65x39_caseless_mag", 10], ["1Rnd_HE_Grenade_shell", 1], ""], ["hgun_P07_F", "", "", "", [], ""], ["hgun_P07_F", "", "", "", [], ""]],
+        [["arifle_MX_GL_F", "muzzle_snds_H", "", "optic_Aco", ["30Rnd_65x39_caseless_mag", 10], ["1Rnd_HE_Grenade_shell", 1], ""], ["hgun_P07_F", "", "", "", [], [], ""], ["hgun_P07_F", "", "", "", [], [], ""]],
         ["arifle_MX_GL_F", "hgun_P07_F", "hgun_P07_F"]
     ]],
+    // weaponsItemsCargo has the 7 element getUnitLoadout layout for single muzzle weapons too, so
+    // destructuring it with params puts the bipod into _bipod, not into the second magazine
+    ["assertEqual", {
+        private _c = call inv_fnc_crate;
+        _c addWeaponWithAttachmentsCargoGlobal [["arifle_MX_F", "muzzle_snds_H", "acc_pointer_IR", "optic_Aco", ["30Rnd_65x39_caseless_mag", 30], [], "bipod_01_F_blk"], 1];
+        private _entry = (weaponsItemsCargo _c) select 0;
+        _entry params ["_weapon", "_muzzle", "_flashlight", "_optics", "_primaryMuzzleMagazine", "_secondaryMuzzleMagazine", "_bipod"];
+        [_entry, _secondaryMuzzleMagazine, _bipod]
+    }, [["arifle_MX_F", "muzzle_snds_H", "acc_pointer_IR", "optic_Aco", ["30Rnd_65x39_caseless_mag", 30], [], "bipod_01_F_blk"], [], "bipod_01_F_blk"]],
     // clearing
     ["assertEqual", {
         private _c = call inv_fnc_crate;

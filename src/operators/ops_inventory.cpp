@@ -164,16 +164,20 @@ namespace
 
     confignav invalid_nav(runtime& rt) { return rt.confighost().root().at(config::invalid_id); }
 
-    // Arma config lookups are case-insensitive, this VM's are not: try the
-    // exact name first (the common case), then scan the class and its
-    // inheritance chain case-insensitively.
+    // Arma config lookups are case-insensitive, this VM's are not. Walks
+    // the class and then its inheritance chain, so that a class's own
+    // entry wins over an inherited one whatever their case: at each level
+    // the exact name first (the common case, found by one hash lookup up
+    // the chain), then that level's own entries case-insensitively.
     confignav cfg_child(runtime& rt, confignav nav, std::string_view key)
     {
         if (nav.empty() || key.empty()) { return invalid_nav(rt); }
+        // nearest exact-case match up the chain - but an inherited one only
+        // counts once no level below it has the name in another case
         auto exact = nav / std::string(key);
-        if (!exact.empty()) { return exact; }
         for (auto cur = nav; !cur.empty(); cur = cur.parent_inherited())
         {
+            if (!exact.empty() && exact->id_parent_logical == cur->id) { return exact; }
             auto count = cur->size();
             for (size_t i = 0; i < count; i++)
             {
@@ -575,6 +579,9 @@ namespace
         bool unit = false;
         // The pylons come from config: their number is fixed.
         bool config_pylons = false;
+        // The state of a container object (uniformContainer & co): its
+        // cargo is the container's, the container entry owns the object.
+        bool container_handle = false;
 
         std::array<container_t*, 3> worn() { return { &uniform, &vest, &backpack }; }
         std::array<weapon_t*, 4> weapons() { return { &primary, &secondary, &handgun, &binocular }; }
@@ -601,6 +608,15 @@ namespace
                 else { ++it; }
             }
             sweep_at = std::max<size_t>(256, states.size() * 2);
+        }
+        // Every new state goes in here, so that the table cannot grow
+        // without bound: replacing a uniform and asking for its container
+        // in a loop adds a container state (and its handle) each time,
+        // while the replaced ones expire.
+        void insert(const std::shared_ptr<object>& obj, std::shared_ptr<inv_state> state)
+        {
+            if (states.size() >= sweep_at) { sweep(); }
+            states[obj->netid()] = { obj, std::move(state) };
         }
     };
 #pragma endregion
@@ -890,9 +906,8 @@ namespace
         auto& storage = rt.storage<inventory_storage>();
         auto it = storage.states.find(obj->netid());
         if (it != storage.states.end()) { return *it->second.state; }
-        if (storage.states.size() >= storage.sweep_at) { storage.sweep(); }
         auto state = std::make_shared<inv_state>();
-        storage.states[obj->netid()] = { obj, state };
+        storage.insert(obj, state);
         state->unit = !obj->is_vehicle();
         if (!obj->config().is_null())
         {
@@ -924,9 +939,27 @@ namespace
         rt.storage<object::object_storage>().erase(obj);
         auto state = std::make_shared<inv_state>();
         state->cargo = c.cargo;
-        rt.storage<inventory_storage>().states[obj->netid()] = { obj, state };
+        state->container_handle = true;
+        rt.storage<inventory_storage>().insert(obj, state);
         c.obj = obj;
         return obj;
+    }
+    // Deletes the container objects of a cargo (and of the containers in
+    // it): c.obj is their only strong reference, so their handles turn
+    // null.
+    void drop_container_objects(inventory_storage& storage, cargo_t& cargo);
+    void drop_container_object(inventory_storage& storage, container_t& c)
+    {
+        if (c.obj)
+        {
+            storage.states.erase(c.obj->netid());
+            c.obj.reset();
+        }
+        if (c.cargo) { drop_container_objects(storage, *c.cargo); }
+    }
+    void drop_container_objects(inventory_storage& storage, cargo_t& cargo)
+    {
+        for (auto& ct : cargo.containers) { drop_container_object(storage, ct); }
     }
 #pragma endregion
 
@@ -1402,29 +1435,25 @@ namespace
         if (!m || m->cls.empty()) { return array_value({}); }
         return array_value({ m->cls, full ? m->capacity : m->ammo });
     }
-    // getUnitLoadout weapon entry: always 7 elements.
+    // getUnitLoadout, weaponsItems and weaponsItemsCargo weapon entry:
+    // always 7 elements, [] for a muzzle without a magazine (Arma 1.96+
+    // has the second muzzle magazine even for single muzzle weapons).
     value weapon_loadout_value(const weapon_t& w, bool full = false)
     {
         if (w.empty()) { return array_value({}); }
         return array_value({ w.cls, w.muzzle, w.pointer, w.optic, magazine_value(w.mag, full), magazine_value(w.mag2, full), w.bipod });
     }
-    // weaponsItems / weaponsItemsCargo entry: like Arma, the second muzzle
-    // magazine element only exists for weapons with a second muzzle (or
-    // one loaded), so most entries have 6 elements, the bipod always last.
-    value weapon_items_value(runtime& rt, const weapon_t& w)
-    {
-        std::vector<value> v = { w.cls, w.muzzle, w.pointer, w.optic, magazine_value(w.mag) };
-        if (w.mag2 || weapon_muzzles(rt, w.cls).size() > 1) { v.push_back(magazine_value(w.mag2)); }
-        v.emplace_back(w.bipod);
-        return array_value(std::move(v));
-    }
+    // Container contents of the loadout array: [item, count],
+    // [container, isBackpack] once per stored uniform/vest/backpack (their
+    // own content is not part of it), [magazine, count, ammo], then
+    // [[weapon, ...], count].
     value container_contents_value(const cargo_t& c, bool full)
     {
         std::vector<value> out;
         grouped items;
         for (const auto& it : c.items) { items.add(it.first, it.second); }
-        for (const auto& ct : c.containers) { items.add(ct.cls); }
         for (size_t i = 0; i < items.names.size(); i++) { out.push_back(array_value({ items.names[i], items.counts[i] })); }
+        for (const auto& ct : c.containers) { out.push_back(array_value({ ct.cls, ct.backpack })); }
         // magazines grouped by class and ammo count
         std::vector<std::pair<magazine_t, int>> mags;
         for (const auto& m : c.magazines)
@@ -1477,7 +1506,7 @@ namespace
         return make_magazine(rt, cls, ammo.empty() ? -1 : (int)num_of(ammo, -1));
     }
     // [weapon, muzzle, pointer, optic, [mag, ammo], [mag2, ammo], bipod];
-    // the 6 element weaponsItems form is accepted as well.
+    // the 6 element form of older weaponsItems output is accepted as well.
     std::optional<weapon_t> parse_weapon(runtime& rt, value::cref v)
     {
         auto arr = arr_of(v);
@@ -1519,6 +1548,13 @@ namespace
             }
             auto cls = str_of(first);
             if (cls.empty()) { continue; }
+            // [container, isBackpack]: one backpack (CfgVehicles) or
+            // uniform/vest (CfgWeapons)
+            if (count_v.is<t_boolean>())
+            {
+                cargo_add_routed(rt, c, cls, 1, bool_of(count_v, false) ? route::backpack : route::container);
+                continue;
+            }
             auto third = elem(e, 2);
             if (third.is<t_scalar>()) { cargo_add_routed(rt, c, cls, count, route::magazine, (int)num_of(third, -1)); }
             else if (third.is<t_boolean>() && bool_of(third, false)) { cargo_add_routed(rt, c, cls, count, route::backpack); }
@@ -1834,9 +1870,11 @@ namespace
         }
         return strings_value(out);
     }
-    value magazines_object(runtime& rt, value::cref right)
+    // The unit forms leave empty magazines stored in the uniform, vest and
+    // backpack out unless include_empty is set (loaded ones always count
+    // for magazinesAmmoFull); a vehicle's turret magazines are all listed.
+    value magazines_value(runtime& rt, const std::shared_ptr<object>& obj, bool include_empty)
     {
-        auto obj = obj_of(right);
         if (!obj) { return array_value({}); }
         auto& st = state_of(rt, obj);
         std::vector<std::string> out;
@@ -1848,13 +1886,12 @@ namespace
         for (auto* ct : st.worn())
         {
             if (ct->empty()) { continue; }
-            for (auto& s : cargo_magazine_list(*ct->cargo)) { out.push_back(s); }
+            for (auto& m : ct->cargo->magazines) { if (include_empty || m.ammo > 0) { out.push_back(m.cls); } }
         }
         return strings_value(out);
     }
-    value magazinesammo_object(runtime& rt, value::cref right)
+    value magazinesammo_value(runtime& rt, const std::shared_ptr<object>& obj, bool include_empty)
     {
-        auto obj = obj_of(right);
         if (!obj) { return array_value({}); }
         auto& st = state_of(rt, obj);
         std::vector<magazine_t> mags;
@@ -1866,16 +1903,15 @@ namespace
         for (auto* ct : st.worn())
         {
             if (ct->empty()) { continue; }
-            mags.insert(mags.end(), ct->cargo->magazines.begin(), ct->cargo->magazines.end());
+            for (auto& m : ct->cargo->magazines) { if (include_empty || m.ammo > 0) { mags.push_back(m); } }
         }
         return magazines_ammo_value(mags);
     }
     // [class, ammo, loaded, type, location]: type is the weapon type the
     // magazine is loaded in (1 primary, 2 handgun, 4 secondary, 4096
     // binocular) or -1, location is the muzzle or Uniform/Vest/Backpack.
-    value magazinesammofull_object(runtime& rt, value::cref right)
+    value magazinesammofull_value(runtime& rt, const std::shared_ptr<object>& obj, bool include_empty)
     {
-        auto obj = obj_of(right);
         if (!obj) { return array_value({}); }
         auto& st = state_of(rt, obj);
         std::vector<value> out;
@@ -1896,9 +1932,21 @@ namespace
         for (auto& [ct, location] : worn)
         {
             if (ct->empty()) { continue; }
-            for (auto& m : ct->cargo->magazines) { out.push_back(array_value({ m.cls, m.ammo, false, -1, location })); }
+            for (auto& m : ct->cargo->magazines)
+            {
+                if (include_empty || m.ammo > 0) { out.push_back(array_value({ m.cls, m.ammo, false, -1, location })); }
+            }
         }
         return array_value(std::move(out));
+    }
+    // magazines & co. [object, includeEmpty]
+    template<value(*Fn)(runtime&, const std::shared_ptr<object>&, bool)>
+    value magazines_list_object(runtime& rt, value::cref right) { return Fn(rt, obj_of(right), false); }
+    template<value(*Fn)(runtime&, const std::shared_ptr<object>&, bool)>
+    value magazines_list_array(runtime& rt, value::cref right)
+    {
+        auto arr = arr_of(right);
+        return Fn(rt, obj_of(elem(arr, 0)), bool_of(elem(arr, 1), false));
     }
     value weapons_object(runtime& rt, value::cref right)
     {
@@ -1928,11 +1976,11 @@ namespace
                 weapon_t w;
                 w.cls = tw.cls;
                 if (auto* tm = vehicle_weapon_magazine(rt, st, tw.cls)) { w.mag = tm->mag; }
-                out.push_back(weapon_items_value(rt, w));
+                out.push_back(weapon_loadout_value(w));
             }
             return array_value(std::move(out));
         }
-        for (auto* w : st.weapons()) { if (!w->empty()) { out.push_back(weapon_items_value(rt, *w)); } }
+        for (auto* w : st.weapons()) { if (!w->empty()) { out.push_back(weapon_loadout_value(*w)); } }
         return array_value(std::move(out));
     }
     // map, compass, watch, radio, gps, NVG, then the binocular
@@ -2055,10 +2103,38 @@ namespace
         }
         return {};
     }
+    // The assignedItems: the linked items and the binocular (a weapon),
+    // with all_items also headgear and goggles.
+    void remove_assigned_items(inv_state& st, bool all_items, bool binocular)
+    {
+        for (auto& l : st.linked) { l.clear(); }
+        if (binocular && !st.binocular.empty())
+        {
+            if (iequals(st.selected_weapon, st.binocular.cls))
+            {
+                st.selected_weapon.clear();
+                st.selected_muzzle.clear();
+                st.selected_mode.clear();
+            }
+            st.binocular = weapon_t{};
+        }
+        if (all_items)
+        {
+            st.headgear.clear();
+            st.goggles.clear();
+        }
+    }
     value removeallassigneditems_object(runtime& rt, value::cref right)
     {
         auto obj = obj_of(right);
-        if (obj) { for (auto& l : state_of(rt, obj).linked) { l.clear(); } }
+        if (obj) { remove_assigned_items(state_of(rt, obj), false, true); }
+        return {};
+    }
+    value removeallassigneditems_array(runtime& rt, value::cref right)
+    {
+        auto arr = arr_of(right);
+        auto obj = obj_of(elem(arr, 0));
+        if (obj) { remove_assigned_items(state_of(rt, obj), bool_of(elem(arr, 1), false), bool_of(elem(arr, 2), true)); }
         return {};
     }
     value removeallcontainers_object(runtime& rt, value::cref right)
@@ -2119,7 +2195,7 @@ namespace
         auto c = cargo_of(rt, right);
         if (!c) { return array_value({}); }
         std::vector<value> out;
-        for (auto& w : c->weapons) { out.push_back(weapon_items_value(rt, w)); }
+        for (auto& w : c->weapons) { out.push_back(weapon_loadout_value(w)); }
         return array_value(std::move(out));
     }
     value getitemcargo_object(runtime& rt, value::cref right)
@@ -3051,6 +3127,21 @@ namespace
 #pragma endregion
 }
 
+void sqf::operators::inventory::object_deleted(::sqf::runtime::runtime& runtime, const sqf::types::object& obj)
+{
+    auto& storage = runtime.storage<inventory_storage>();
+    auto it = storage.states.find(obj.netid());
+    if (it == storage.states.end()) { return; }
+    auto state = it->second.state;
+    // A container object stands for a container its owner still has.
+    if (state->container_handle) { return; }
+    // In Arma the unit's uniform, vest and backpack (and the containers in
+    // a crate's cargo) are deleted with it.
+    storage.states.erase(it);
+    for (auto* ct : state->worn()) { drop_container_object(storage, *ct); }
+    if (state->cargo) { drop_container_objects(storage, *state->cargo); }
+}
+
 void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
 {
     using namespace sqf::runtime::sqfop;
@@ -3089,7 +3180,7 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "addWeaponItem", t_object(), t_array(), "[weapon, item, instant] or [weapon, [magazine, ammo, muzzle], instant]: adds an attachment or loads a magazine into the unit's weapon of the given class.", addweaponitem_object_array));
     runtime.register_sqfop(binary(4, "weaponAccessories", t_object(), t_string(), "Returns [muzzle, pointer, optic, bipod] of the unit's weapon of the given class ([\"\",\"\",\"\",\"\"] if it does not have it).", weaponaccessories_object_string));
     runtime.register_sqfop(unary("weapons", t_object(), "Returns the class names of the unit's weapons (primary, secondary, handgun, binocular, then Throw/Put if present), or of all of a vehicle's turret weapons.", weapons_object));
-    runtime.register_sqfop(unary("weaponsItems", t_object(), "Returns [weapon, muzzle, pointer, optic, [magazine, ammo], ([magazine2, ammo],) bipod] for each of the unit's weapons. Like in Arma the second muzzle magazine element only exists for weapons with a second muzzle (or with one loaded).", weaponsitems_object));
+    runtime.register_sqfop(unary("weaponsItems", t_object(), "Returns [weapon, muzzle, pointer, optic, [magazine, ammo], [magazine2, ammo], bipod] for each of the unit's weapons (or a vehicle's turret weapons), [] for a muzzle without a magazine. Always 7 elements, the getUnitLoadout weapon format.", weaponsitems_object));
     runtime.register_sqfop(binary(4, "selectWeapon", t_object(), t_string(), "Selects the weapon (or grenade launcher muzzle) the unit or vehicle has as its current weapon. Nothing is animated in this headless engine.", selectweapon_object_string));
     runtime.register_sqfop(binary(4, "selectWeapon", t_object(), t_array(), "[weapon, muzzle, firemode]: selects the weapon and muzzle the unit has as its current weapon.", selectweapon_object_array));
     runtime.register_sqfop(unary("currentWeapon", t_object(), "Returns the unit's selected weapon - or, when nothing (still held) was selected, its primary weapon, handgun or launcher in that order - or \"\".", currentweapon_object));
@@ -3113,9 +3204,12 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "removeMagazine", t_object(), t_array(), "[magazine, ammo]: removes one magazine of the given class with exactly that ammo count.", removemagazine_object_array));
     runtime.register_sqfop(binary(4, "removeMagazineGlobal", t_object(), t_string(), "Same as removeMagazine - there is only one machine in this headless engine.", removemagazine_object_string));
     runtime.register_sqfop(binary(4, "removeMagazines", t_object(), t_string(), "Removes all magazines of the given class, stored and loaded.", removemagazines_object_string));
-    runtime.register_sqfop(unary("magazines", t_object(), "Returns the class names of the magazines stored in the unit's uniform, vest and backpack (not the loaded ones), or of all of a vehicle's turret magazines.", magazines_object));
-    runtime.register_sqfop(unary("magazinesAmmo", t_object(), "Returns [magazine, ammo] for every magazine stored in the unit's containers (or every vehicle turret magazine).", magazinesammo_object));
-    runtime.register_sqfop(unary("magazinesAmmoFull", t_object(), "Returns [magazine, ammo, loaded, type, location] for every magazine of the unit: loaded ones first (type 1 primary, 2 handgun, 4 secondary, 4096 binocular, location the muzzle), then the stored ones (type -1, location \"Uniform\"/\"Vest\"/\"Backpack\").", magazinesammofull_object));
+    runtime.register_sqfop(unary("magazines", t_object(), "Returns the class names of the magazines stored in the unit's uniform, vest and backpack (not the loaded ones, not the empty ones), or of all of a vehicle's turret magazines.", magazines_list_object<magazines_value>));
+    runtime.register_sqfop(unary("magazines", t_array(), "magazines [unit, includeEmpty]: magazines, with the unit's empty stored magazines when includeEmpty is true.", magazines_list_array<magazines_value>));
+    runtime.register_sqfop(unary("magazinesAmmo", t_object(), "Returns [magazine, ammo] for every non-empty magazine stored in the unit's containers (or every vehicle turret magazine).", magazines_list_object<magazinesammo_value>));
+    runtime.register_sqfop(unary("magazinesAmmo", t_array(), "magazinesAmmo [unit, includeEmpty]: magazinesAmmo, with the unit's empty stored magazines when includeEmpty is true.", magazines_list_array<magazinesammo_value>));
+    runtime.register_sqfop(unary("magazinesAmmoFull", t_object(), "Returns [magazine, ammo, loaded, type, location] for every magazine of the unit: loaded ones first, empty or not (type 1 primary, 2 handgun, 4 secondary, 4096 binocular, location the muzzle), then the non-empty stored ones (type -1, location \"Uniform\"/\"Vest\"/\"Backpack\").", magazines_list_object<magazinesammofull_value>));
+    runtime.register_sqfop(unary("magazinesAmmoFull", t_array(), "magazinesAmmoFull [unit, includeEmpty]: magazinesAmmoFull, with the unit's empty stored magazines when includeEmpty is true.", magazines_list_array<magazinesammofull_value>));
 
     // Clothing and containers
     runtime.register_sqfop(unary("uniform", t_object(), "Returns the class name of the unit's uniform, or \"\".", worn_class<&inv_state::uniform>));
@@ -3179,7 +3273,8 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "assignItem", t_object(), t_string(), "Moves the item from the unit's uniform, vest or backpack into its linked slot.", assignitem_object_string));
     runtime.register_sqfop(binary(4, "unassignItem", t_object(), t_string(), "Moves the item from its linked slot into the unit's uniform, vest or backpack (it is lost when there is no room).", unassignitem_object_string));
     runtime.register_sqfop(unary("assignedItems", t_object(), "Returns the unit's linked items (map, compass, watch, radio, gps, NVG) followed by its binocular.", assigneditems_object));
-    runtime.register_sqfop(unary("removeAllAssignedItems", t_object(), "Removes all linked items (map, gps, radio, compass, watch, NVG) from the unit.", removeallassigneditems_object));
+    runtime.register_sqfop(unary("removeAllAssignedItems", t_object(), "Removes everything in assignedItems from the unit: the linked items (map, gps, radio, compass, watch, NVG) and the binocular with its magazine. Headgear and goggles stay.", removeallassigneditems_object));
+    runtime.register_sqfop(unary("removeAllAssignedItems", t_array(), "removeAllAssignedItems [unit, allItems, includeBinocs]: removes the linked items, with allItems (default false) also headgear and goggles, with includeBinocs (default true) also the binocular.", removeallassigneditems_array));
 
     // Load
     runtime.register_sqfop(unary("load", t_object(), "Returns the mass the unit carries as a fraction of CfgInventoryGlobalVariable >> maxSoldierLoad (1000 without config), or a container/vehicle's cargo mass as a fraction of its maximumLoad. Masses come from config only, so this is 0 without one.", load_object));
@@ -3208,7 +3303,7 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(unary("weaponCargo", t_object(), "Returns the class names of the weapons in the object's cargo, one entry per weapon.", weaponcargo_object));
     runtime.register_sqfop(unary("backpackCargo", t_object(), "Returns the class names of the backpacks in the object's cargo, one entry per backpack.", backpackcargo_object));
     runtime.register_sqfop(unary("magazinesAmmoCargo", t_object(), "Returns [magazine, ammo] for every magazine in the object's cargo.", magazinesammocargo_object));
-    runtime.register_sqfop(unary("weaponsItemsCargo", t_object(), "Returns a weaponsItems-style entry for every weapon in the object's cargo.", weaponsitemscargo_object));
+    runtime.register_sqfop(unary("weaponsItemsCargo", t_object(), "Returns a weaponsItems entry ([weapon, muzzle, pointer, optic, [magazine, ammo], [magazine2, ammo], bipod]) for every weapon in the object's cargo.", weaponsitemscargo_object));
     runtime.register_sqfop(unary("getItemCargo", t_object(), "Returns [[class names], [counts]] of the items in the object's cargo.", getitemcargo_object));
     runtime.register_sqfop(unary("getMagazineCargo", t_object(), "Returns [[class names], [counts]] of the magazines in the object's cargo.", getmagazinecargo_object));
     runtime.register_sqfop(unary("getWeaponCargo", t_object(), "Returns [[class names], [counts]] of the weapons in the object's cargo.", getweaponcargo_object));
@@ -3251,7 +3346,7 @@ void sqf::operators::ops_inventory(::sqf::runtime::runtime& runtime)
     runtime.register_sqfop(binary(4, "getCompatiblePylonMagazines", t_string(), t_string(), "Returns the CfgMagazines classes whose hardpoints match the named pylon of the CfgVehicles class (config only).", getcompatiblepylonmagazines_string_any));
 
     // Loadouts
-    runtime.register_sqfop(unary("getUnitLoadout", t_object(), "Returns the unit's loadout in Arma's layout: [primary, secondary, handgun, [uniform, content], [vest, content], [backpack, content], headgear, goggles, binocular, [map, gps, radio, compass, watch, NVG]] with weapons as [weapon, muzzle, pointer, optic, [magazine, ammo], [magazine2, ammo], bipod] and content entries [item, count], [magazine, count, ammo] or [[weapon...], count].", getunitloadout_object));
+    runtime.register_sqfop(unary("getUnitLoadout", t_object(), "Returns the unit's loadout in Arma's layout: [primary, secondary, handgun, [uniform, content], [vest, content], [backpack, content], headgear, goggles, binocular, [map, gps, radio, compass, watch, NVG]] with weapons as [weapon, muzzle, pointer, optic, [magazine, ammo], [magazine2, ammo], bipod] and content entries [item, count], [container, isBackpack] (one per stored uniform/vest/backpack), [magazine, count, ammo] or [[weapon...], count].", getunitloadout_object));
     runtime.register_sqfop(unary("getUnitLoadout", t_array(), "[unit, fullMagazines]: getUnitLoadout, with magazines reported full when fullMagazines is true.", getunitloadout_array));
     runtime.register_sqfop(unary("getUnitLoadout", t_string(), "Returns the default loadout of a CfgVehicles unit class (config only, [] without one).", getunitloadout_string));
     runtime.register_sqfop(unary("getUnitLoadout", t_config(), "Returns the default loadout of a CfgVehicles unit config class.", getunitloadout_config));

@@ -10,11 +10,17 @@ set(CLI_TESTS_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(CLI_SCRIPTS ${CLI_TESTS_DIR}/scripts)
 set(CLI_FIXTURE ${CLI_TESTS_DIR}/compile_check)
 
-# add_cli_test(<name> EXIT <code>|nonzero [STDOUT <regex>...] [REJECT <regex>] ARGS <sqfvm args...>)
+# add_cli_test(<name> EXIT <code>|nonzero [STDOUT <regex>...] [REJECT <regex>] [MEMORY_KB <kilobytes>] ARGS <sqfvm args...>)
 # Each STDOUT regex (at most three) must match a line of stdout, REJECT none.
+# MEMORY_KB runs sqfvm with its virtual memory limited (ulimit -v, Linux).
 function(add_cli_test name)
-    cmake_parse_arguments(PARSE_ARGV 1 CLI "" "EXIT;REJECT" "STDOUT;ARGS")
-    set(defines -DSQFVM=$<TARGET_FILE:sqfvm> -DEXPECT_EXIT=${CLI_EXIT})
+    cmake_parse_arguments(PARSE_ARGV 1 CLI "" "EXIT;REJECT;MEMORY_KB" "STDOUT;ARGS")
+    if(DEFINED CLI_MEMORY_KB)
+        set(defines -DSQFVM=/bin/sh -DEXPECT_EXIT=${CLI_EXIT})
+        set(CLI_ARGS ${CLI_TESTS_DIR}/memory_limit.sh ${CLI_MEMORY_KB} $<TARGET_FILE:sqfvm> ${CLI_ARGS})
+    else()
+        set(defines -DSQFVM=$<TARGET_FILE:sqfvm> -DEXPECT_EXIT=${CLI_EXIT})
+    endif()
     set(index "")
     foreach(regex IN LISTS CLI_STDOUT)
         list(APPEND defines "-DEXPECT_STDOUT${index}=${regex}")
@@ -109,6 +115,17 @@ add_cli_test(break.outside_loop EXIT 0
            "\\[DIAG_LOG\\] after break$"
            "\\[DIAG_LOG\\] after break in a function$"
     ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/break_outside_loop.sqf)
+
+# Inventory side table: states of replaced containers must not pile up.
+# sqfvm itself runs in less than 50 MB; without the sweep this loop needs
+# about 390 MB and dies with std::bad_alloc under the limit. Linux only:
+# other systems do not all support ulimit -v.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_cli_test(memory.replaced_container_states EXIT 0
+        STDOUT "\\[DIAG_LOG\\] done$"
+        MEMORY_KB 150000
+        ARGS ${RUN} --fail-on-error -i ${CLI_SCRIPTS}/container_states_memory.sqf)
+endif()
 
 # --compile-check / --compile-check-exclude
 set(COMPILE_CHECK --compile-check ${CLI_FIXTURE} -D CC_REQUIRED "-v" "${CLI_FIXTURE}|/cc_fixture"

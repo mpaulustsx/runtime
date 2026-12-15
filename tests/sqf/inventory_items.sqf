@@ -121,6 +121,31 @@ inv_fnc_dressed = {
         removeAllAssignedItems _u;
         [_a, assignedItems _u]
     }, [["ItemCompass"], []]],
+    // removeAllAssignedItems works on assignedItems, which has the binocular (a weapon) too
+    ["assertEqual", {
+        private _u = call inv_fnc_newUnit;
+        _u addWeapon "Rangefinder";
+        _u addWeapon "arifle_MX_F";
+        _u linkItem "ItemMap";
+        _u addHeadgear "H_HelmetB";
+        _u selectWeapon "Rangefinder";
+        private _a = [assignedItems _u, currentWeapon _u];
+        removeAllAssignedItems _u;
+        [_a, assignedItems _u, binocular _u, (getUnitLoadout _u) select 8, currentWeapon _u, headgear _u]
+    }, [[["ItemMap", "Rangefinder"], "Rangefinder"], [], "", [], "arifle_MX_F", "H_HelmetB"]],
+    // [unit, allItems, includeBinocs]
+    ["assertEqual", {
+        private _u = call inv_fnc_newUnit;
+        _u addWeapon "Binocular";
+        _u linkItem "ItemMap";
+        _u addHeadgear "H_HelmetB";
+        _u addGoggles "G_Combat";
+        removeAllAssignedItems [_u, false, false];
+        private _a = [assignedItems _u, headgear _u, goggles _u];
+        _u linkItem "ItemCompass";
+        removeAllAssignedItems [_u, true, true];
+        [_a, [assignedItems _u, headgear _u, goggles _u]]
+    }, [[["Binocular"], "H_HelmetB", "G_Combat"], [[], "", ""]]],
     // assignItem/unassignItem move items between inventory and slot
     ["assertEqual", {
         private _u = call inv_fnc_dressed;
@@ -149,6 +174,34 @@ inv_fnc_dressed = {
         _u addItemToUniform "Chemlight_green";
         [isNull _c, _c isEqualTo uniformContainer _u, uniformItems _u, getItemCargo _c, magazineCargo _c, typeOf _c]
     }, [false, true, ["FirstAidKit", "FirstAidKit", "Chemlight_green"], [["FirstAidKit"], [2]], ["Chemlight_green"], ""]],
+    // deleting a unit deletes its containers: saved handles turn null right away
+    ["assertEqual", {
+        private _u = call inv_fnc_dressed;
+        private _handles = [uniformContainer _u, vestContainer _u, backpackContainer _u];
+        private _nested = (_handles select 2);
+        _nested addBackpackCargoGlobal ["B_AssaultPack_mcamo", 1];
+        _nested = (everyContainer _nested) select 0 select 1;
+        private _before = (_handles + [_nested]) apply { isNull _x };
+        deleteVehicle _u;
+        [_before, (_handles + [_nested]) apply { isNull _x }]
+    }, [[false, false, false, false], [true, true, true, true]]],
+    // and the containers in a deleted crate's cargo
+    ["assertEqual", {
+        private _c = "Box_NATO_Wps_F" createVehicle [0, 0, 0];
+        _c addBackpackCargoGlobal ["B_AssaultPack_mcamo", 1];
+        private _b = firstBackpack _c;
+        private _before = isNull _b;
+        deleteVehicle _c;
+        [_before, isNull _b]
+    }, [false, true]],
+    // deleting a container object leaves the unit's container alone
+    ["assertEqual", {
+        private _u = call inv_fnc_dressed;
+        private _c = uniformContainer _u;
+        _c addItemCargoGlobal ["FirstAidKit", 1];
+        deleteVehicle _c;
+        [uniform _u, uniformItems _u, itemCargo (uniformContainer _u)]
+    }, ["U_B_CombatUniform_mcam", ["FirstAidKit"], ["FirstAidKit"]]],
     ["assertEqual", {
         private _u = call inv_fnc_dressed;
         (vestContainer _u) addMagazineCargoGlobal ["30Rnd_65x39_caseless_mag", 2];

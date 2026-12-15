@@ -106,16 +106,17 @@ inv_fnc_newUnit = {
         _u addWeaponItem ["hgun_P07_F", "muzzle_snds_L"];
         [_u weaponAccessories "arifle_MX_GL_F", _u weaponAccessories "hgun_P07_F", weaponsItems _u]
     }, [["", "", "optic_Arco", ""], ["", "", "", ""], [["arifle_MX_GL_F", "", "", "optic_Arco", ["30Rnd_65x39_caseless_mag_Tracer", 12], ["1Rnd_HE_Grenade_shell", 1], ""]]]],
-    // weaponsItems: the second magazine element only exists with a second muzzle
+    // weaponsItems: always 7 elements (Arma 1.96+), [] for the second muzzle magazine of single muzzle weapons
     ["assertEqual", {
         private _u = call inv_fnc_newUnit;
         _u addWeapon "arifle_MX_F";
         _u addPrimaryWeaponItem "30Rnd_65x39_caseless_mag";
+        _u addPrimaryWeaponItem "bipod_01_F_blk";
         _u addWeapon "launch_NLAW_F";
         _u addWeapon "hgun_P07_F";
         _u addHandgunItem "16Rnd_9x21_Mag";
         weaponsItems _u
-    }, [["arifle_MX_F", "", "", "", ["30Rnd_65x39_caseless_mag", 30], ""], ["launch_NLAW_F", "", "", "", [], ""], ["hgun_P07_F", "", "", "", ["16Rnd_9x21_Mag", 16], ""]]],
+    }, [["arifle_MX_F", "", "", "", ["30Rnd_65x39_caseless_mag", 30], [], "bipod_01_F_blk"], ["launch_NLAW_F", "", "", "", [], [], ""], ["hgun_P07_F", "", "", "", ["16Rnd_9x21_Mag", 16], [], ""]]],
     // selected weapon
     ["assertEqual", {
         private _u = call inv_fnc_newUnit;
@@ -211,6 +212,32 @@ inv_fnc_newUnit = {
         ["16Rnd_9x21_Mag", 16, false, -1, "Uniform"],
         ["HandGrenade", 1, false, -1, "Vest"],
         ["1Rnd_HE_Grenade_shell", 1, false, -1, "Backpack"]
+    ]],
+    // empty magazines in the containers are left out unless [unit, true] asks for them;
+    // an empty loaded magazine still counts for magazinesAmmoFull, the cargo commands list everything
+    ["assertEqual", {
+        private _u = call inv_fnc_newUnit;
+        _u forceAddUniform "U_B_CombatUniform_mcam";
+        _u addWeapon "arifle_MX_F";
+        _u addPrimaryWeaponItem "30Rnd_65x39_caseless_mag";
+        _u setAmmo ["arifle_MX_F", 0];
+        (uniformContainer _u) addMagazineAmmoCargo ["30Rnd_65x39_caseless_mag", 1, 0];
+        (uniformContainer _u) addMagazineAmmoCargo ["30Rnd_65x39_caseless_mag", 1, 12];
+        [
+            magazines _u, magazinesAmmo _u, magazinesAmmoFull _u,
+            magazines [_u, true], magazinesAmmo [_u, true], count magazinesAmmoFull [_u, true], magazinesAmmo [_u, false],
+            magazinesAmmoCargo (uniformContainer _u), uniformMagazines _u
+        ]
+    }, [
+        ["30Rnd_65x39_caseless_mag"],
+        [["30Rnd_65x39_caseless_mag", 12]],
+        [["30Rnd_65x39_caseless_mag", 0, true, 1, "arifle_MX_F"], ["30Rnd_65x39_caseless_mag", 12, false, -1, "Uniform"]],
+        ["30Rnd_65x39_caseless_mag", "30Rnd_65x39_caseless_mag"],
+        [["30Rnd_65x39_caseless_mag", 0], ["30Rnd_65x39_caseless_mag", 12]],
+        3,
+        [["30Rnd_65x39_caseless_mag", 12]],
+        [["30Rnd_65x39_caseless_mag", 0], ["30Rnd_65x39_caseless_mag", 12]],
+        ["30Rnd_65x39_caseless_mag", "30Rnd_65x39_caseless_mag"]
     ]],
     // removeAllWeapons takes weapons and all magazines, items stay
     ["assertEqual", {

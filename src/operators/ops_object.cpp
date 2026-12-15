@@ -524,7 +524,8 @@ namespace
         vec3 position {0, 0, 0};
         if (arr->at(0).is<t_array>())
         {
-            if (!arr->at(0).data<d_array>()->check_type(runtime, t_scalar(), 3))
+            // Position2D or Position3D (a 2D one is on the ground, z = 0).
+            if (!arr->at(0).data<d_array>()->check_type(runtime, t_scalar(), 2, 3))
             {
                 return {};
             }

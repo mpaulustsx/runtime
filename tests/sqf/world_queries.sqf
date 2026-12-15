@@ -178,6 +178,19 @@
         deleteVehicle _veh;
         [_mounted, _dismounted]
     }], [[true, [], true, [], true, true], [true, true]]],
+    ["assertEqual", ["nearestObjects and nearestObject take a 2D position", {
+        private _a = "Box_F" createVehicle [7000, 7000, 0];
+        private _b = "Box_F" createVehicle [7004, 7000, 0];
+        private _r = [
+            nearestObjects [[7003, 7000], [], 5, true] isEqualTo [_b, _a],
+            nearestObjects [[7003, 7000], ["Box_F"], 5] isEqualTo [_b, _a],
+            nearestObject [[7001, 7000], "Box_F"] isEqualTo _a,
+            ([7003, 7000] nearestObject "Box_F") isEqualTo _b
+        ];
+        deleteVehicle _a;
+        deleteVehicle _b;
+        _r
+    }], [true, true, true, true]],
     ["assertEqual", ["boundingBoxReal includes the bounding sphere diameter", {
         private _a = "Box_F" createVehicle [7000, 7000, 0];
         private _bb = boundingBoxReal _a;

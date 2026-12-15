@@ -17,6 +17,7 @@ class CfgMagazines
     class test_smoke_charges: test_mag_base { count = 2; };
     class test_pylon_aa: test_mag_base { count = 2; hardpoints[] = { "TEST_RAIL" }; };
     class test_pylon_bomb: test_mag_base { count = 1; hardpoints[] = { "TEST_BOMB" }; };
+    class test_mag_cased: test_mag_base { Count = 25; Mass = 9; };
 };
 class CfgWeapons
 {
@@ -49,6 +50,7 @@ class CfgWeapons
     class test_tablet { class ItemInfo { type = 621; mass = 1; }; };
     class test_bandage { class ItemInfo { type = 401; mass = 5; }; };
     class test_lid { class ItemInfo { type = 605; mass = 10; }; };
+    class test_lid_cased: test_bandage { class itemInfo { type = 605; mass = 12; }; };
     class test_shirt { class ItemInfo { type = 801; containerClass = "Supply20"; mass = 20; }; };
     class test_carrier { class ItemInfo { type = 701; containerClass = "Supply40"; mass = 30; }; };
 };
@@ -164,6 +166,14 @@ inv_trooper = [
         _u addGoggles "test_shades";
         [(getUnitLoadout _u) select 9, hmd _u, binocular _u, secondaryWeapon _u, handgunWeapon _u, primaryWeapon _u, headgear _u, goggles _u]
     }, [["test_chart", "test_tablet", "test_talkie", "", "", "test_eyes"], "test_eyes", "test_glasses", "test_tube", "test_sidearm", "test_rifle", "test_lid", "test_shades"]],
+    // a class's own entry wins over an inherited one that differs only in case
+    ["assertEqual", {
+        private _u = call inv_fnc_newUnit;
+        _u addVest "test_carrier";
+        _u addMagazine "test_mag_cased";
+        _u addHeadgear "test_lid_cased";
+        [magazinesAmmo _u, headgear _u, loadAbs _u]
+    }, [[["test_mag_cased", 25]], "test_lid_cased", 30 + 9 + 12]],
     // config lookups are case-insensitive, like in Arma
     ["assertEqual", { private _u = call inv_fnc_newUnit; _u linkItem "TEST_EYES"; _u addWeapon "Test_Sidearm"; [hmd _u, handgunWeapon _u] }, ["TEST_EYES", "Test_Sidearm"]],
     ["assertEqual", {

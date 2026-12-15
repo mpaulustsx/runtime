@@ -164,16 +164,20 @@ namespace
 
     confignav invalid_nav(runtime& rt) { return rt.confighost().root().at(config::invalid_id); }
 
-    // Arma config lookups are case-insensitive, this VM's are not: try the
-    // exact name first (the common case), then scan the class and its
-    // inheritance chain case-insensitively.
+    // Arma config lookups are case-insensitive, this VM's are not. Walks
+    // the class and then its inheritance chain, so that a class's own
+    // entry wins over an inherited one whatever their case: at each level
+    // the exact name first (the common case, found by one hash lookup up
+    // the chain), then that level's own entries case-insensitively.
     confignav cfg_child(runtime& rt, confignav nav, std::string_view key)
     {
         if (nav.empty() || key.empty()) { return invalid_nav(rt); }
+        // nearest exact-case match up the chain - but an inherited one only
+        // counts once no level below it has the name in another case
         auto exact = nav / std::string(key);
-        if (!exact.empty()) { return exact; }
         for (auto cur = nav; !cur.empty(); cur = cur.parent_inherited())
         {
+            if (!exact.empty() && exact->id_parent_logical == cur->id) { return exact; }
             auto count = cur->size();
             for (size_t i = 0; i < count; i++)
             {
